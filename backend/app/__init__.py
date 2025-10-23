@@ -1,0 +1,1 @@
+# ScanScribe Backend Application
