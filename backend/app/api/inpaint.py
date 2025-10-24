@@ -20,20 +20,37 @@ router = APIRouter(prefix="/api", tags=["inpaint"])
 session_manager = SessionManager()
 document_registry = DocumentRegistry()
 
-# Initialize inpainting service (model path can be configured)
-# For now, we'll initialize without a model path for testing
-# In production, this should point to the actual LaMa ONNX model
+# Initialize inpainting service with LaMa model
+print("=" * 60)
+print("Initializing LaMa Inpainting Service...")
+print("=" * 60)
+
 try:
-    # Try to load model if it exists
-    model_path = Path("models/lama.onnx")
+    # Get the absolute path to the model file
+    # The model should be in backend/models/lama.onnx
+    current_dir = Path(__file__).parent.parent.parent  # Go up to backend directory
+    model_path = current_dir / "models" / "lama.onnx"
+    
+    print(f"Looking for LaMa model at: {model_path}")
+    print(f"Model exists: {model_path.exists()}")
+    
     if model_path.exists():
+        print(f"Loading LaMa model...")
         inpainting_service = InpaintingService(str(model_path))
+        print("✓ LaMa inpainting service initialized successfully!")
+        logger.info("✓ LaMa inpainting service initialized successfully")
     else:
-        logger.warning("LaMa model not found. Inpainting service initialized without model.")
+        print(f"❌ LaMa model not found at {model_path}")
+        logger.warning(f"LaMa model not found at {model_path}. Inpainting will not be available.")
         inpainting_service = InpaintingService(None)
 except Exception as e:
-    logger.error(f"Failed to initialize inpainting service: {e}")
+    print(f"❌ Failed to initialize inpainting service: {e}")
+    logger.error(f"Failed to initialize inpainting service: {e}", exc_info=True)
+    import traceback
+    traceback.print_exc()
     inpainting_service = None
+
+print("=" * 60)
 
 
 @router.post(
@@ -65,6 +82,13 @@ async def inpaint_page(request: InpaintRequest) -> InpaintResponse:
         HTTPException: 400 for invalid requests, 404 for missing documents,
                       500 for processing failures, 503 for service unavailable
     """
+    print(f"\n{'='*60}")
+    print(f"INPAINT REQUEST RECEIVED")
+    print(f"Document ID: {request.document_id}")
+    print(f"Page Number: {request.page_number}")
+    print(f"Mask Data Length: {len(request.mask_data)}")
+    print(f"{'='*60}\n")
+    
     logger.info(
         f"Received inpaint request for document {request.document_id}, "
         f"page {request.page_number}"
@@ -72,12 +96,20 @@ async def inpaint_page(request: InpaintRequest) -> InpaintResponse:
     
     try:
         # Check if inpainting service is available
+        print(f"Checking inpainting service...")
+        print(f"Service is None: {inpainting_service is None}")
+        if inpainting_service is not None:
+            print(f"Model loaded: {inpainting_service.model_loaded}")
+        
         if inpainting_service is None or not inpainting_service.model_loaded:
+            print("❌ Inpainting service not available!")
             logger.error("Inpainting service is not available")
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="AI inpainting service is currently unavailable. Please try again later."
             )
+        
+        print("✓ Inpainting service is available")
         
         # Get session ID from document registry
         session_id = document_registry.get_session_id(request.document_id)

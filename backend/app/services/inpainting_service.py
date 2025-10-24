@@ -81,8 +81,11 @@ class InpaintingService:
                 mask = mask[:, :, 0]
             
             # Ensure mask is binary (0 or 1)
-            # White (255) = inpaint area = 1, Black (0) = keep area = 0
+            # LaMa expects: White (255) = inpaint area = 1, Black (0) = keep area = 0
+            # But some models expect inverted, so let's try inverting
             mask = (mask > 127).astype(np.float32)
+            # INVERT: Try 1 - mask if the output is all white
+            # mask = 1.0 - mask  # Uncomment if needed
             
             # Resize if target size specified
             if target_size:
@@ -164,8 +167,8 @@ class InpaintingService:
                 f"shape: {image.shape}, mask shape: {mask.shape}"
             )
             
-            # Preprocess image and mask
-            image_input, mask_input = self.preprocess_image(image, mask)
+            # Preprocess image and mask (resize to 512x512 for LaMa model)
+            image_input, mask_input = self.preprocess_image(image, mask, target_size=(512, 512))
             
             # Get input names from the model
             input_names = [input.name for input in self.session.get_inputs()]
@@ -189,9 +192,11 @@ class InpaintingService:
             
             # Get the output (first output is typically the inpainted image)
             output = outputs[0]
+            logger.info(f"Model output shape: {output.shape}, dtype: {output.dtype}, range: [{output.min():.3f}, {output.max():.3f}]")
             
             # Postprocess output
             result_image = self.postprocess_output(output, original_size)
+            logger.info(f"Result image shape: {result_image.shape}, dtype: {result_image.dtype}, range: [{result_image.min()}, {result_image.max()}]")
             
             # Save result
             output_path = Path(output_path)
@@ -239,16 +244,19 @@ class InpaintingService:
             # Convert from NCHW to HWC: (C, H, W) -> (H, W, C)
             output = np.transpose(output, (1, 2, 0))
             
-            # Denormalize: handle both [0, 1] and [-1, 1] ranges
-            if output.min() < 0:
-                # Assume [-1, 1] range, convert to [0, 1]
-                output = (output + 1.0) / 2.0
-            
-            # Clip to [0, 1] range
-            output = np.clip(output, 0.0, 1.0)
-            
-            # Convert to [0, 255] uint8
-            output = (output * 255.0).astype(np.uint8)
+            # Denormalize based on output range
+            if output.max() > 1.0:
+                # Model output is already in [0, 255] range
+                output = np.clip(output, 0.0, 255.0).astype(np.uint8)
+            else:
+                # Model output is in [0, 1] or [-1, 1] range
+                if output.min() < 0:
+                    # Assume [-1, 1] range, convert to [0, 1]
+                    output = (output + 1.0) / 2.0
+                
+                # Clip to [0, 1] range and convert to [0, 255] uint8
+                output = np.clip(output, 0.0, 1.0)
+                output = (output * 255.0).astype(np.uint8)
             
             # Resize to original dimensions if needed
             current_size = (output.shape[1], output.shape[0])  # (width, height)
