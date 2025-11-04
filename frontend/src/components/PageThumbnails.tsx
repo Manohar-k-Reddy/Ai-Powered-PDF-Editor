@@ -70,12 +70,18 @@ const PageThumbnails = ({ pages, currentPageNumber, onPageSelect }: PageThumbnai
 
   return (
     <div className="page-thumbnails">
+      {/* Sidebar Branding */}
+      <div className="sidebar-branding">
+        <h1 className="sidebar-title">Scribe</h1>
+        <p className="sidebar-subtitle">Artisan Editor</p>
+      </div>
+
       <div className="thumbnails-header">
         <h3>Pages</h3>
-        <span className="page-count">{pages.length} {pages.length === 1 ? 'page' : 'pages'}</span>
+        <span className="page-count">{pages.length}</span>
       </div>
       
-      <div className="thumbnails-grid">
+      <div className="thumbnails-grid custom-scrollbar">
         {pages.map((page) => {
           const isActive = page.pageNumber === currentPageNumber;
           const isLoaded = loadedThumbnails.has(page.pageNumber);
@@ -97,7 +103,8 @@ const PageThumbnails = ({ pages, currentPageNumber, onPageSelect }: PageThumbnai
               aria-label={`Page ${page.pageNumber}`}
               aria-current={isActive ? 'page' : undefined}
             >
-              <div className="thumbnail-image-container">
+              <div className="thumbnail-wrapper">
+                <div className="thumbnail-image-container">
                 {isLoading && (
                   <div className="thumbnail-placeholder loading">
                     <div className="spinner"></div>
@@ -121,6 +128,7 @@ const PageThumbnails = ({ pages, currentPageNumber, onPageSelect }: PageThumbnai
                     loading="lazy"
                   />
                 )}
+                </div>
               </div>
               
               <div className="thumbnail-label">

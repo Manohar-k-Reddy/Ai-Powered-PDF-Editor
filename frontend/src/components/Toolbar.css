@@ -1,11 +1,12 @@
+/* Artisan Toolbar Styles */
 .toolbar {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  padding: 12px;
-  background: #f8f9fa;
-  border-right: 1px solid #dee2e6;
-  width: 200px;
+  gap: 0;
+  padding: 1.5rem;
+  background: var(--bg-sidebar);
+  border-left: 2px solid var(--border-color);
+  width: 320px;
   flex-shrink: 0;
   overflow-y: auto;
   height: 100%;
@@ -14,75 +15,111 @@
 .toolbar-section {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 0.75rem;
+  margin-bottom: 2rem;
+}
+
+.toolbar-section:last-child {
+  margin-bottom: 0;
 }
 
 .toolbar-section-title {
-  font-size: 12px;
-  font-weight: 600;
+  font-size: 0.875rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
   text-transform: uppercase;
-  color: #6c757d;
-  margin: 0;
-  letter-spacing: 0.5px;
+  color: var(--text-secondary);
+  margin: 0 0 1rem 0;
+}
+
+/* Artistic Divider */
+.artistic-divider {
+  height: 2px;
+  background-image: linear-gradient(
+    to right,
+    transparent,
+    var(--border-color) 20%,
+    var(--border-color) 80%,
+    transparent
+  );
+  margin: 1.5rem 0;
+  border: 0;
 }
 
 /* Tool Buttons */
 .tool-buttons {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 0.75rem;
 }
 
 .tool-button {
+  width: 100%;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 10px 12px;
-  background: white;
-  border: 2px solid #dee2e6;
-  border-radius: 6px;
+  justify-content: center;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  border-radius: 0.375rem;
   cursor: pointer;
   font-size: 14px;
-  font-weight: 500;
-  color: #495057;
-  transition: all 0.2s;
-}
-
-.tool-button:hover:not(:disabled) {
-  border-color: #0d6efd;
-  color: #0d6efd;
-  background: #f0f7ff;
+  font-weight: 700;
+  letter-spacing: 0.025em;
+  transition: all 0.3s ease;
+  border: none;
 }
 
 .tool-button.active {
-  background: #0d6efd;
-  border-color: #0d6efd;
+  background-color: var(--brand-primary);
   color: white;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+  transform: scale(1.02);
+}
+
+.tool-button.active:hover {
+  background-color: var(--text-primary);
+}
+
+.tool-button:not(.active) {
+  border: 2px solid var(--border-color);
+  background-color: transparent;
+  color: var(--text-primary);
+}
+
+.tool-button:not(.active):hover {
+  background-color: var(--bg-accent);
+  border-color: var(--brand-primary);
+  transform: scale(1.02);
 }
 
 .tool-button:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+  transform: none;
 }
 
 .tool-button svg {
   flex-shrink: 0;
+  width: 24px;
+  height: 24px;
 }
 
 /* Brush Controls */
 .brush-controls {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 1rem;
 }
 
 .brush-slider {
-  width: 100%;
-  height: 6px;
-  border-radius: 3px;
-  background: #dee2e6;
-  outline: none;
   -webkit-appearance: none;
+  width: 100%;
+  height: 4px;
+  background: var(--brand-secondary);
+  outline: none;
+  border-radius: 2px;
+  transition: opacity 0.2s;
+  margin-top: 0.5rem;
 }
 
 .brush-slider::-webkit-slider-thumb {
@@ -90,142 +127,151 @@
   appearance: none;
   width: 18px;
   height: 18px;
-  border-radius: 50%;
-  background: #0d6efd;
+  background: var(--brand-primary);
   cursor: pointer;
-  transition: all 0.2s;
+  border-radius: 50%;
+  border: 2px solid var(--bg-sidebar);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
 }
 
 .brush-slider::-webkit-slider-thumb:hover {
-  background: #0b5ed7;
-  transform: scale(1.1);
+  background: var(--text-primary);
 }
 
 .brush-slider::-moz-range-thumb {
   width: 18px;
   height: 18px;
-  border-radius: 50%;
-  background: #0d6efd;
+  background: var(--brand-primary);
   cursor: pointer;
-  border: none;
-  transition: all 0.2s;
+  border-radius: 50%;
+  border: 2px solid var(--bg-sidebar);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
 }
 
 .brush-slider::-moz-range-thumb:hover {
-  background: #0b5ed7;
-  transform: scale(1.1);
+  background: var(--text-primary);
 }
 
 .brush-size-value {
-  font-size: 14px;
-  font-weight: 600;
-  color: #495057;
+  width: 100%;
   text-align: center;
-  padding: 4px;
-  background: white;
-  border-radius: 4px;
-  border: 1px solid #dee2e6;
+  padding: 0.75rem;
+  border-radius: 0.375rem;
+  border: 2px solid var(--border-color);
+  background-color: rgba(219, 200, 184, 0.5);
+  font-weight: 700;
+  font-size: 1.125rem;
+  color: var(--text-primary);
 }
 
 /* Apply Erase Button */
 .apply-erase-button {
+  width: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  padding: 10px 12px;
-  background: #198754;
-  border: none;
-  border-radius: 6px;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  border-radius: 0.375rem;
+  background-color: var(--brand-primary);
   color: white;
-  font-size: 14px;
-  font-weight: 600;
+  font-weight: 700;
+  letter-spacing: 0.025em;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+  transition: all 0.3s ease;
   cursor: pointer;
-  transition: all 0.2s;
-  margin-top: 8px;
+  border: none;
+  margin-top: 0.5rem;
 }
 
 .apply-erase-button:hover:not(:disabled) {
-  background: #157347;
-  transform: translateY(-1px);
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+  background-color: var(--text-primary);
+  transform: scale(1.02);
 }
 
 .apply-erase-button:disabled {
-  opacity: 0.6;
+  opacity: 0.5;
   cursor: not-allowed;
   transform: none;
+}
+
+.apply-erase-button svg {
+  width: 16px;
+  height: 16px;
 }
 
 /* Zoom Controls */
 .zoom-controls {
   display: flex;
   align-items: center;
-  gap: 6px;
-  background: white;
-  padding: 6px;
-  border-radius: 6px;
-  border: 1px solid #dee2e6;
+  justify-content: space-between;
+  padding: 0.25rem;
+  background-color: rgba(219, 200, 184, 0.5);
+  border-radius: 0.375rem;
+  border: 2px solid var(--border-color);
 }
 
 .zoom-button {
-  width: 32px;
-  height: 32px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: white;
-  border: 1px solid #dee2e6;
-  border-radius: 4px;
+  padding: 0.5rem;
+  border-radius: 0.375rem;
+  background-color: transparent;
+  border: none;
   cursor: pointer;
-  font-size: 18px;
-  font-weight: 600;
-  color: #495057;
-  transition: all 0.2s;
+  transition: background-color 0.2s;
+  color: var(--text-primary);
 }
 
 .zoom-button:hover:not(:disabled) {
-  background: #f8f9fa;
-  border-color: #0d6efd;
-  color: #0d6efd;
+  background-color: var(--bg-accent);
 }
 
 .zoom-button:disabled {
-  opacity: 0.4;
+  opacity: 0.3;
   cursor: not-allowed;
 }
 
+.zoom-button svg {
+  width: 24px;
+  height: 24px;
+  stroke-width: 2.5;
+}
+
 .zoom-display {
-  flex: 1;
+  font-weight: 700;
+  font-size: 0.875rem;
+  width: 3rem;
   text-align: center;
-  font-size: 13px;
-  font-weight: 600;
-  color: #495057;
-  min-width: 45px;
+  color: var(--text-primary);
+}
+
+.zoom-divider {
+  height: 1.5rem;
+  width: 1px;
+  background-color: var(--border-color);
+  margin: 0 0.25rem;
 }
 
 .fit-button {
-  padding: 6px 10px;
-  background: white;
-  border: 1px solid #dee2e6;
-  border-radius: 4px;
+  padding: 0.375rem 0.75rem;
+  border-radius: 0.375rem;
+  background-color: transparent;
+  border: none;
+  font-size: 0.875rem;
+  font-weight: 700;
+  letter-spacing: 0.025em;
   cursor: pointer;
-  font-size: 12px;
-  font-weight: 500;
-  color: #495057;
-  transition: all 0.2s;
+  transition: background-color 0.2s;
+  color: var(--text-primary);
 }
 
 .fit-button:hover {
-  background: #f8f9fa;
-  border-color: #0d6efd;
-  color: #0d6efd;
+  background-color: var(--bg-accent);
 }
 
 /* History Controls */
 .history-controls {
   display: flex;
-  gap: 6px;
+  gap: 0.75rem;
 }
 
 .history-button {
@@ -233,56 +279,69 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  padding: 8px 10px;
-  background: white;
-  border: 1px solid #dee2e6;
-  border-radius: 6px;
+  gap: 0.75rem;
+  padding: 0.625rem;
+  border-radius: 0.375rem;
+  border: 2px solid var(--border-color);
+  background-color: transparent;
+  color: var(--text-primary);
+  font-weight: 700;
+  letter-spacing: 0.025em;
+  transition: all 0.3s ease;
   cursor: pointer;
-  font-size: 13px;
-  font-weight: 500;
-  color: #495057;
-  transition: all 0.2s;
+  font-size: 14px;
 }
 
 .history-button:hover:not(:disabled) {
-  background: #f8f9fa;
-  border-color: #0d6efd;
-  color: #0d6efd;
+  background-color: var(--bg-accent);
+  border-color: var(--brand-primary);
+  transform: scale(1.02);
 }
 
 .history-button:disabled {
-  opacity: 0.4;
+  opacity: 0.5;
   cursor: not-allowed;
+  transform: none;
+}
+
+.history-button svg {
+  width: 20px;
+  height: 20px;
 }
 
 /* Export Button */
 .export-button {
+  width: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  padding: 12px 16px;
-  background: #0d6efd;
-  border: none;
-  border-radius: 6px;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  border-radius: 0.375rem;
+  background-color: var(--brand-primary);
   color: white;
-  font-size: 14px;
-  font-weight: 600;
+  font-weight: 700;
+  letter-spacing: 0.025em;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+  transition: all 0.3s ease;
   cursor: pointer;
-  transition: all 0.2s;
+  border: none;
 }
 
 .export-button:hover:not(:disabled) {
-  background: #0b5ed7;
-  transform: translateY(-1px);
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+  background-color: var(--text-primary);
+  transform: scale(1.02);
 }
 
 .export-button:disabled {
   opacity: 0.5;
   cursor: not-allowed;
   transform: none;
+}
+
+.export-button svg {
+  width: 24px;
+  height: 24px;
 }
 
 /* Spinner */
@@ -305,432 +364,249 @@
 .text-controls {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 0.75rem;
+}
+
+/* Formatting Buttons */
+.formatting-buttons {
+  display: flex;
+  gap: 0.75rem;
+  margin-bottom: 0.25rem;
+}
+
+.format-btn {
+  flex: 1;
+  height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 2px solid var(--border-color);
+  border-radius: 0.375rem;
+  cursor: pointer;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-primary);
+  transition: all 0.3s ease;
+  padding: 0;
+}
+
+.format-btn:hover:not(:disabled) {
+  background-color: var(--bg-accent);
+  border-color: var(--brand-primary);
+}
+
+.format-btn.active {
+  background: var(--brand-primary);
+  border-color: var(--brand-primary);
+  color: white;
+  box-shadow: 0 2px 4px rgba(140, 106, 82, 0.2);
+}
+
+.format-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* Delete Text Button */
+.delete-text-button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0.75rem 1rem;
+  background: #C05621;
+  border: none;
+  border-radius: 0.375rem;
+  color: white;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.025em;
+  cursor: pointer;
+  transition: all 0.3s ease;
+  margin-top: 0.5rem;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+
+.delete-text-button:hover {
+  background: #9C4221;
+  transform: scale(1.02);
+}
+
+.delete-text-button svg {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
 }
 
 .text-control-row {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 0.375rem;
 }
 
 .text-control-row label {
   font-size: 12px;
-  font-weight: 600;
-  color: #6c757d;
+  font-weight: 700;
+  color: var(--text-primary);
+  letter-spacing: 0.025em;
 }
 
 .font-selector,
 .font-size-selector {
   width: 100%;
-  padding: 8px 10px;
-  background: white;
-  border: 1px solid #dee2e6;
-  border-radius: 4px;
-  font-size: 13px;
-  color: #495057;
+  padding: 0.625rem 0.75rem;
+  background: rgba(219, 200, 184, 0.3);
+  border: 2px solid var(--border-color);
+  border-radius: 0.375rem;
+  font-size: 14px;
+  color: var(--text-primary);
   cursor: pointer;
   transition: all 0.2s;
+  font-family: var(--font-body);
 }
 
 .font-selector:hover,
 .font-size-selector:hover {
-  border-color: #0d6efd;
+  border-color: var(--brand-primary);
+  background: rgba(219, 200, 184, 0.5);
 }
 
 .font-selector:focus,
 .font-size-selector:focus {
   outline: none;
-  border-color: #0d6efd;
-  box-shadow: 0 0 0 3px rgba(13, 110, 253, 0.1);
+  border-color: var(--brand-primary);
+  background: rgba(219, 200, 184, 0.5);
+  box-shadow: 0 0 0 3px rgba(140, 106, 82, 0.1);
 }
 
-.color-picker {
-  width: 100%;
-  height: 40px;
-  padding: 4px;
+.font-selector optgroup {
+  font-weight: bold;
+  font-style: normal;
+  color: var(--text-primary);
+  background: var(--bg-sidebar);
+}
+
+.font-selector option {
+  font-weight: normal;
+  padding: 4px 8px;
   background: white;
-  border: 1px solid #dee2e6;
-  border-radius: 4px;
+}
+
+/* Color Swatches */
+.color-swatches-container {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.color-swatches {
+  display: flex;
+  gap: 0.375rem;
+  flex-wrap: wrap;
+}
+
+.color-swatch {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 2px solid var(--border-color);
+  cursor: pointer;
+  transition: all 0.2s;
+  padding: 0;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+}
+
+.color-swatch:hover {
+  border-color: var(--brand-primary);
+  transform: scale(1.15);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.15);
+}
+
+.color-swatch.active {
+  border-color: var(--brand-primary);
+  border-width: 3px;
+  box-shadow: 0 0 0 3px rgba(140, 106, 82, 0.2);
+}
+
+.color-swatch-add {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 2px dashed var(--border-color);
+  background: rgba(219, 200, 184, 0.3);
+  cursor: pointer;
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.2s;
+  padding: 0;
+}
+
+.color-swatch-add:hover {
+  border-color: var(--brand-primary);
+  background: var(--bg-accent);
+  color: var(--brand-primary);
+  transform: scale(1.15);
+}
+
+.color-picker-input {
+  width: 100%;
+  height: 44px;
+  padding: 6px;
+  background: rgba(219, 200, 184, 0.3);
+  border: 2px solid var(--border-color);
+  border-radius: 0.5rem;
   cursor: pointer;
   transition: all 0.2s;
 }
 
-.color-picker:hover {
-  border-color: #0d6efd;
+.color-picker-input:hover {
+  border-color: var(--brand-primary);
+  background: rgba(219, 200, 184, 0.5);
 }
 
-.color-picker:focus {
+.color-picker-input:focus {
   outline: none;
-  border-color: #0d6efd;
-  box-shadow: 0 0 0 3px rgba(13, 110, 253, 0.1);
+  border-color: var(--brand-primary);
+  background: rgba(219, 200, 184, 0.5);
+  box-shadow: 0 0 0 3px rgba(140, 106, 82, 0.15);
 }
 
-/* Responsive Design for Different Screen Sizes */
-
-/* Tablet and smaller screens (max-width: 1024px) */
-@media (max-width: 1024px) {
-  .toolbar {
-    min-width: 200px;
-    max-width: 200px;
-    padding: 12px;
-    gap: 16px;
-  }
-
-  .toolbar-section-title {
-    font-size: 11px;
-  }
-
-  .tool-button {
-    padding: 8px 10px;
-    font-size: 13px;
-  }
-
-  .tool-button svg {
-    width: 18px;
-    height: 18px;
-  }
-
-  .brush-size-value,
-  .font-selector,
-  .font-size-selector {
-    font-size: 12px;
-  }
-
-  .zoom-button {
-    width: 28px;
-    height: 28px;
-    font-size: 16px;
-  }
-
-  .zoom-display {
-    font-size: 12px;
-    min-width: 40px;
-  }
-
-  .fit-button {
-    padding: 5px 8px;
-    font-size: 11px;
-  }
-
-  .history-button {
-    padding: 7px 8px;
-    font-size: 12px;
-  }
-
-  .history-button svg {
-    width: 14px;
-    height: 14px;
-  }
-
-  .apply-erase-button,
-  .export-button {
-    padding: 9px 10px;
-    font-size: 13px;
-  }
-
-  .apply-erase-button svg,
-  .export-button svg {
-    width: 14px;
-    height: 14px;
-  }
+.recent-colors {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 0.25rem;
 }
 
-/* Mobile landscape and smaller tablets (max-width: 768px) */
-@media (max-width: 768px) {
-  .toolbar {
-    min-width: 180px;
-    max-width: 180px;
-    padding: 10px;
-    gap: 14px;
-  }
-
-  .toolbar-section-title {
-    font-size: 10px;
-  }
-
-  .tool-button {
-    padding: 7px 8px;
-    font-size: 12px;
-    gap: 6px;
-  }
-
-  .tool-button svg {
-    width: 16px;
-    height: 16px;
-  }
-
-  .brush-controls {
-    gap: 6px;
-  }
-
-  .brush-slider {
-    height: 5px;
-  }
-
-  .brush-slider::-webkit-slider-thumb {
-    width: 16px;
-    height: 16px;
-  }
-
-  .brush-slider::-moz-range-thumb {
-    width: 16px;
-    height: 16px;
-  }
-
-  .brush-size-value {
-    font-size: 11px;
-    padding: 3px;
-  }
-
-  .text-controls {
-    gap: 8px;
-  }
-
-  .text-control-row label {
-    font-size: 11px;
-  }
-
-  .font-selector,
-  .font-size-selector {
-    padding: 6px 8px;
-    font-size: 11px;
-  }
-
-  .color-picker {
-    height: 36px;
-  }
-
-  .zoom-controls {
-    padding: 5px;
-    gap: 5px;
-  }
-
-  .zoom-button {
-    width: 26px;
-    height: 26px;
-    font-size: 15px;
-  }
-
-  .zoom-display {
-    font-size: 11px;
-    min-width: 38px;
-  }
-
-  .fit-button {
-    padding: 4px 7px;
-    font-size: 10px;
-  }
-
-  .history-controls {
-    gap: 5px;
-  }
-
-  .history-button {
-    padding: 6px 7px;
-    font-size: 11px;
-    gap: 3px;
-  }
-
-  .history-button svg {
-    width: 13px;
-    height: 13px;
-  }
-
-  .apply-erase-button,
-  .export-button {
-    padding: 8px 9px;
-    font-size: 12px;
-    gap: 5px;
-  }
-
-  .apply-erase-button svg,
-  .export-button svg {
-    width: 13px;
-    height: 13px;
-  }
-
-  .spinner-small {
-    width: 12px;
-    height: 12px;
-  }
+.recent-colors-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
 }
 
-/* Very small screens (max-width: 480px) - Compact mode */
-@media (max-width: 480px) {
-  .toolbar {
-    min-width: 160px;
-    max-width: 160px;
-    padding: 8px;
-    gap: 12px;
-  }
-
-  .toolbar-section {
-    gap: 6px;
-  }
-
-  .toolbar-section-title {
-    font-size: 9px;
-    letter-spacing: 0.3px;
-  }
-
-  .tool-buttons {
-    gap: 5px;
-  }
-
-  .tool-button {
-    padding: 6px 7px;
-    font-size: 11px;
-    gap: 5px;
-  }
-
-  .tool-button svg {
-    width: 14px;
-    height: 14px;
-  }
-
-  .tool-button span {
-    display: none; /* Hide text labels on very small screens */
-  }
-
-  .brush-size-value {
-    font-size: 10px;
-  }
-
-  .text-control-row label {
-    font-size: 10px;
-  }
-
-  .font-selector,
-  .font-size-selector {
-    padding: 5px 6px;
-    font-size: 10px;
-  }
-
-  .color-picker {
-    height: 32px;
-  }
-
-  .zoom-button {
-    width: 24px;
-    height: 24px;
-    font-size: 14px;
-  }
-
-  .zoom-display {
-    font-size: 10px;
-    min-width: 35px;
-  }
-
-  .fit-button {
-    padding: 3px 6px;
-    font-size: 9px;
-  }
-
-  .history-button {
-    padding: 5px 6px;
-    font-size: 10px;
-  }
-
-  .history-button svg {
-    width: 12px;
-    height: 12px;
-  }
-
-  .history-button span {
-    display: none; /* Hide text labels on very small screens */
-  }
-
-  .apply-erase-button,
-  .export-button {
-    padding: 7px 8px;
-    font-size: 11px;
-  }
-
-  .apply-erase-button svg,
-  .export-button svg {
-    width: 12px;
-    height: 12px;
-  }
-
-  .apply-erase-button span,
-  .export-button span {
-    font-size: 10px;
-  }
+/* Scrollbar styling for toolbar */
+.toolbar::-webkit-scrollbar {
+  width: 6px;
 }
 
-/* Large screens (min-width: 1440px) - Enhanced spacing */
-@media (min-width: 1440px) {
-  .toolbar {
-    min-width: 240px;
-    max-width: 240px;
-    padding: 18px;
-    gap: 22px;
-  }
+.toolbar::-webkit-scrollbar-track {
+  background: rgba(0, 0, 0, 0.05);
+  border-radius: 10px;
+}
 
-  .toolbar-section-title {
-    font-size: 13px;
-  }
+.toolbar::-webkit-scrollbar-thumb {
+  background-color: var(--brand-secondary);
+  border-radius: 10px;
+}
 
-  .tool-button {
-    padding: 11px 14px;
-    font-size: 15px;
-  }
-
-  .tool-button svg {
-    width: 22px;
-    height: 22px;
-  }
-
-  .brush-size-value {
-    font-size: 15px;
-  }
-
-  .font-selector,
-  .font-size-selector {
-    padding: 9px 11px;
-    font-size: 14px;
-  }
-
-  .color-picker {
-    height: 44px;
-  }
-
-  .zoom-button {
-    width: 34px;
-    height: 34px;
-    font-size: 19px;
-  }
-
-  .zoom-display {
-    font-size: 14px;
-    min-width: 48px;
-  }
-
-  .fit-button {
-    padding: 7px 11px;
-    font-size: 13px;
-  }
-
-  .history-button {
-    padding: 9px 11px;
-    font-size: 14px;
-  }
-
-  .history-button svg {
-    width: 17px;
-    height: 17px;
-  }
-
-  .apply-erase-button,
-  .export-button {
-    padding: 13px 17px;
-    font-size: 15px;
-  }
-
-  .apply-erase-button svg,
-  .export-button svg {
-    width: 17px;
-    height: 17px;
-  }
+.toolbar::-webkit-scrollbar-thumb:hover {
+  background-color: var(--brand-primary);
 }

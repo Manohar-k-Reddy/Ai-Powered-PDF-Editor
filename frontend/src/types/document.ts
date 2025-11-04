@@ -41,4 +41,8 @@ export interface TextElement {
   fontFamily: string;
   color: string;
   rotation: number;
+  fontWeight?: 'normal' | 'bold';
+  fontStyle?: 'normal' | 'italic';
+  textDecoration?: 'none' | 'underline';
+  align?: 'left' | 'center' | 'right';
 }

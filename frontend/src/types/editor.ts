@@ -17,6 +17,10 @@ export interface TextFormatting {
   fontFamily: string;
   fontSize: number;
   color: string;
+  fontWeight?: 'normal' | 'bold';
+  fontStyle?: 'normal' | 'italic';
+  textDecoration?: 'none' | 'underline';
+  align?: 'left' | 'center' | 'right';
 }
 
 export type HistoryActionType = 'erase' | 'text' | 'delete' | 'move' | 'format';
@@ -32,4 +36,22 @@ export interface ErrorState {
   message: string;
   dismissible: boolean;
   retryable: boolean;
+}
+
+export interface InpaintingOperation {
+  id: string;
+  timestamp: number;
+  originalImageUrl: string;
+  resultImageUrl: string;
+  maskData: string;
+}
+
+export interface PageState {
+  pageNumber: number;
+  imageUrl: string;
+  textElements: any[]; // Will use TextElement from document types
+  strokes: any[]; // Will use Stroke from document types
+  inpaintingHistory: InpaintingOperation[];
+  historyStack: HistoryEntry[];
+  historyIndex: number;
 }

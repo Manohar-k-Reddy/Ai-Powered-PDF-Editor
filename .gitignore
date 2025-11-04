@@ -20,3 +20,28 @@ Thumbs.db
 # Build outputs
 dist/
 build/
+
+# Temporary files and test outputs
+tmp/
+test_output/
+*.pdf
+!backend/models/*.pdf
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+venv/
+env/
+
+# Node
+node_modules/
+.npm
+.eslintcache
+
+# Testing
+.pytest_cache/
+coverage/
+*.cover

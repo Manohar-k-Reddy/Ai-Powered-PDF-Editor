@@ -19,6 +19,7 @@ export interface UseHistoryReturn {
   redo: () => EditorSnapshot | null;
   clearHistory: () => void;
   setInitialState: (snapshot: EditorSnapshot) => void;
+  restoreHistory: (historyStack: HistoryEntry[], index: number, snapshotData: EditorSnapshot[]) => void;
 }
 
 /**
@@ -48,14 +49,39 @@ export const useHistory = (): UseHistoryReturn => {
    * Maintains maximum history size of 20 entries
    */
   const addHistoryEntry = useCallback((type: HistoryActionType, data: any) => {
+    // Validate snapshot data before adding to history
+    if (!data.snapshot) {
+      console.error('Invalid history entry: missing snapshot', { type, data });
+      return;
+    }
+    
+    if (!Array.isArray(data.snapshot.strokes)) {
+      console.error('Invalid history entry: snapshot.strokes must be an array', { type, data });
+      return;
+    }
+    
+    if (!Array.isArray(data.snapshot.textElements)) {
+      console.error('Invalid history entry: snapshot.textElements must be an array', { type, data });
+      return;
+    }
+    
+    // Deep clone snapshot data to prevent reference issues
+    const clonedSnapshot: EditorSnapshot = {
+      strokes: JSON.parse(JSON.stringify(data.snapshot.strokes)),
+      textElements: JSON.parse(JSON.stringify(data.snapshot.textElements)),
+    };
+    
     setHistory((prevHistory) => {
       // Remove any "future" history if we're not at the end
       const newHistory = prevHistory.slice(0, historyIndex + 1);
       
-      // Add new entry
+      // Add new entry with cloned data
       const entry: HistoryEntry = {
         type,
-        data,
+        data: {
+          ...data,
+          snapshot: clonedSnapshot,
+        },
         timestamp: Date.now(),
       };
       
@@ -77,10 +103,10 @@ export const useHistory = (): UseHistoryReturn => {
       return newIndex >= MAX_HISTORY_SIZE ? MAX_HISTORY_SIZE - 1 : newIndex;
     });
     
-    // Store current state snapshot
+    // Store current state snapshot (already cloned)
     setSnapshots((prevSnapshots) => {
       const newSnapshots = prevSnapshots.slice(0, historyIndex + 2);
-      newSnapshots.push(data.snapshot);
+      newSnapshots.push(clonedSnapshot);
       
       // Maintain max size
       if (newSnapshots.length > MAX_HISTORY_SIZE + 1) {
@@ -98,12 +124,27 @@ export const useHistory = (): UseHistoryReturn => {
   const undo = useCallback((): EditorSnapshot | null => {
     if (!canUndo) return null;
     
+    // Handle edge case: empty history
+    if (history.length === 0 || snapshots.length === 0) {
+      return null;
+    }
+    
     const newIndex = historyIndex - 1;
     setHistoryIndex(newIndex);
     
-    // Return the snapshot before the current action
-    return snapshots[newIndex + 1] || snapshots[0];
-  }, [canUndo, historyIndex, snapshots]);
+    // Return the snapshot at the new index position
+    // If newIndex is -1 (before first action), return initial state (snapshot[0])
+    // Otherwise return the snapshot after the action at newIndex
+    const snapshotIndex = newIndex + 1;
+    
+    if (snapshotIndex < 0 || snapshotIndex >= snapshots.length) {
+      // Edge case: return first snapshot if out of bounds
+      return snapshots[0] || null;
+    }
+    
+    // Deep clone to prevent reference issues
+    return JSON.parse(JSON.stringify(snapshots[snapshotIndex]));
+  }, [canUndo, historyIndex, snapshots, history.length]);
 
   /**
    * Redo the previously undone action
@@ -112,12 +153,25 @@ export const useHistory = (): UseHistoryReturn => {
   const redo = useCallback((): EditorSnapshot | null => {
     if (!canRedo) return null;
     
+    // Handle edge case: at end of history
+    if (historyIndex >= history.length - 1) {
+      return null;
+    }
+    
     const newIndex = historyIndex + 1;
     setHistoryIndex(newIndex);
     
-    // Return the snapshot after the redo
-    return snapshots[newIndex + 1];
-  }, [canRedo, historyIndex, snapshots]);
+    // Return the snapshot after the action at newIndex
+    const snapshotIndex = newIndex + 1;
+    
+    if (snapshotIndex < 0 || snapshotIndex >= snapshots.length) {
+      // Edge case: return last snapshot if out of bounds
+      return snapshots[snapshots.length - 1] || null;
+    }
+    
+    // Deep clone to prevent reference issues
+    return JSON.parse(JSON.stringify(snapshots[snapshotIndex]));
+  }, [canRedo, historyIndex, snapshots, history.length]);
 
   /**
    * Clear all history (used when switching pages)
@@ -126,6 +180,15 @@ export const useHistory = (): UseHistoryReturn => {
     setHistory([]);
     setHistoryIndex(-1);
     setSnapshots([]);
+  }, []);
+
+  /**
+   * Restore history from saved state (used when returning to a page)
+   */
+  const restoreHistory = useCallback((historyStack: HistoryEntry[], index: number, snapshotData: EditorSnapshot[]) => {
+    setHistory(historyStack);
+    setHistoryIndex(index);
+    setSnapshots(snapshotData);
   }, []);
 
   return {
@@ -138,5 +201,6 @@ export const useHistory = (): UseHistoryReturn => {
     redo,
     clearHistory,
     setInitialState,
+    restoreHistory,
   };
 };

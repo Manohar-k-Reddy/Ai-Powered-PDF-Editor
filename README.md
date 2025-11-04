@@ -103,11 +103,38 @@ Output:
 - Backend: `backend/dist/`
 - Frontend: `frontend/dist/`
 
-## Documentation
+## Development Scripts
 
-- **[SCRIPTS.md](SCRIPTS.md)** - Quick reference for all scripts and commands
-- **[DEVELOPMENT.md](DEVELOPMENT.md)** - Detailed development guide with troubleshooting
-- **[DEPLOYMENT.md](DEPLOYMENT.md)** - Production deployment guide with server configs
+### Windows Batch Scripts
+
+- **`setup.bat`** - Initial setup (creates venv, installs dependencies)
+- **`dev.bat`** - Start both backend and frontend in development mode
+- **`build.bat`** - Build both backend and frontend for production
+- **`backend/dev.bat`** - Start backend only
+- **`backend/build.bat`** - Build backend only
+- **`frontend/dev.bat`** - Start frontend only
+- **`frontend/build.bat`** - Build frontend only
+
+### Manual Commands
+
+**Backend:**
+```bash
+cd backend
+python -m venv venv
+call venv\Scripts\activate
+pip install -r requirements.txt
+python start.py --dev    # Development mode
+python start.py --prod   # Production mode
+```
+
+**Frontend:**
+```bash
+cd frontend
+npm install
+npm run dev              # Development mode
+npm run build            # Production build
+npm run preview          # Preview production build
+```
 
 ## Troubleshooting
 
@@ -142,7 +169,9 @@ Output:
 - Check that backend is on port 8000 and frontend on port 5173
 - Clear browser cache and reload
 
-For more troubleshooting help, see [DEVELOPMENT.md](DEVELOPMENT.md)
+**Port already in use**
+- Backend (8000): `netstat -ano | findstr :8000` then `taskkill /PID <pid> /F`
+- Frontend (5173): `netstat -ano | findstr :5173` then `taskkill /PID <pid> /F`
 
 ## Features
 
@@ -168,6 +197,25 @@ For more troubleshooting help, see [DEVELOPMENT.md](DEVELOPMENT.md)
 - Pillow for image manipulation
 - ONNX Runtime for AI inference
 - LaMa model for inpainting
+
+## Production Deployment
+
+For production deployment instructions, see the comprehensive spec:
+- **Requirements:** `.kiro/specs/scanscribe-production-ready/requirements.md`
+- **Design:** `.kiro/specs/scanscribe-production-ready/design.md`
+- **Tasks:** `.kiro/specs/scanscribe-production-ready/tasks.md`
+
+The production spec covers:
+- Azure Container Apps deployment (backend)
+- Vercel deployment (frontend)
+- Docker containerization
+- Performance optimization
+- Monitoring and observability
+- Cost optimization strategies
+
+## Contributing
+
+This project uses Kiro specs for feature development. See `.kiro/specs/` for active specifications.
 
 ## License
 

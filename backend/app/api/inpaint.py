@@ -134,9 +134,20 @@ async def inpaint_page(request: InpaintRequest) -> InpaintResponse:
                 detail="Invalid mask data. Please provide a valid base64-encoded image."
             )
         
-        # Load original page image from session directory
-        page_filename = f"page_{request.page_number:03d}.png"
-        page_path = session_path / "pages" / page_filename
+        # Load page image - use inpainted version if it exists, otherwise use original
+        inpainted_dir = session_path / "inpainted"
+        inpainted_filename = f"inpainted_{request.page_number:03d}.png"
+        inpainted_path = inpainted_dir / inpainted_filename
+        
+        # Check if an inpainted version already exists (from previous inpainting operations)
+        if inpainted_path.exists():
+            page_path = inpainted_path
+            logger.info(f"Using existing inpainted image as base: {page_path}")
+        else:
+            # Use original page if no inpainted version exists
+            page_filename = f"page_{request.page_number:03d}.png"
+            page_path = session_path / "pages" / page_filename
+            logger.info(f"Using original page as base: {page_path}")
         
         if not page_path.exists():
             logger.warning(f"Page not found: {page_path}")
@@ -144,8 +155,6 @@ async def inpaint_page(request: InpaintRequest) -> InpaintResponse:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Page {request.page_number} not found for document {request.document_id}."
             )
-        
-        logger.info(f"Loading original page: {page_path}")
         
         # Save mask to temporary location
         masks_dir = session_path / "masks"
@@ -161,12 +170,11 @@ async def inpaint_page(request: InpaintRequest) -> InpaintResponse:
         
         logger.info(f"Saved mask to: {mask_path}")
         
-        # Prepare output path for inpainted image
-        inpainted_dir = session_path / "inpainted"
+        # Ensure inpainted directory exists (may have been created earlier)
         inpainted_dir.mkdir(exist_ok=True)
         
-        inpainted_filename = f"inpainted_{request.page_number:03d}.png"
-        inpainted_path = inpainted_dir / inpainted_filename
+        # Output path is already defined above (inpainted_path)
+        # This will overwrite the existing inpainted image if it exists
         
         # Call InpaintingService.inpaint() with image and mask
         logger.info("Starting inpainting process...")

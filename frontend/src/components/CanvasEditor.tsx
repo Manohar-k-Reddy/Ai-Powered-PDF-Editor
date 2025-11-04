@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
-import { Stage, Layer, Image as KonvaImage, Line, Circle, Text, Transformer } from 'react-konva';
+import { Stage, Layer, Image as KonvaImage, Circle, Text, Transformer, Shape } from 'react-konva';
 import { Page, Stroke, TextElement } from '../types';
-import { ToolType, TextFormatting } from '../types/editor';
+import { ToolType, TextFormatting, InpaintingOperation } from '../types/editor';
 import { CANVAS_CONSTRAINTS, ERROR_MESSAGES } from '../utils/constants';
 import { throttle } from '../utils/performance';
 import { useHistory } from '../hooks/useHistory';
@@ -11,6 +11,74 @@ import LoadingSpinner from './LoadingSpinner';
 import api from '../utils/api';
 import './CanvasEditor.css';
 
+// Create checkerboard pattern for erase brush visualization
+const createCheckerboardPattern = (): HTMLCanvasElement => {
+  const patternCanvas = document.createElement('canvas');
+  const patternSize = 16; // 16x16px total (8px squares in 2x2 grid)
+  patternCanvas.width = patternSize;
+  patternCanvas.height = patternSize;
+
+  const ctx = patternCanvas.getContext('2d');
+  if (!ctx) throw new Error('Failed to create pattern context');
+
+  const squareSize = patternSize / 2; // 8px squares
+
+  // Draw white squares at (0,0) and (8,8)
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, squareSize, squareSize);
+  ctx.fillRect(squareSize, squareSize, squareSize, squareSize);
+
+  // Draw dark gray squares at (8,0) and (0,8)
+  ctx.fillStyle = '#666666';
+  ctx.fillRect(squareSize, 0, squareSize, squareSize);
+  ctx.fillRect(0, squareSize, squareSize, squareSize);
+
+  return patternCanvas;
+};
+
+// Component to render a stroke with checkerboard pattern
+interface PatternStrokeProps {
+  points: number[];
+  brushSize: number;
+  patternImage: HTMLCanvasElement;
+}
+
+const PatternStroke = ({ points, brushSize, patternImage }: PatternStrokeProps) => {
+  return (
+    <Shape
+      sceneFunc={(context) => {
+        if (points.length < 4) return;
+
+        const ctx = context as any;
+
+        // Create pattern from the checkerboard canvas
+        const pattern = ctx.createPattern(patternImage, 'repeat');
+
+        if (!pattern) {
+          console.error('Failed to create pattern');
+          return;
+        }
+
+        // Apply pattern as stroke style
+        ctx.strokeStyle = pattern;
+        ctx.lineWidth = brushSize;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        // Draw the stroke path
+        ctx.beginPath();
+        ctx.moveTo(points[0], points[1]);
+
+        for (let i = 2; i < points.length; i += 2) {
+          ctx.lineTo(points[i], points[i + 1]);
+        }
+
+        ctx.stroke();
+      }}
+    />
+  );
+};
+
 interface CanvasEditorProps {
   page: Page;
   onPageModified?: (page: Page) => void;
@@ -18,15 +86,19 @@ interface CanvasEditorProps {
   isExporting?: boolean;
   hasDocument?: boolean;
   onGetFlattenedImage?: (getFlattenFn: () => Promise<string>) => void;
+  savePageState?: (pageNumber: number, state: any) => void;
+  loadPageState?: (pageNumber: number) => any | null;
 }
 
-const CanvasEditor = ({ 
-  page, 
+const CanvasEditor = ({
+  page,
   onPageModified,
   onExport,
   isExporting = false,
   hasDocument = false,
   onGetFlattenedImage,
+  savePageState,
+  loadPageState,
 }: CanvasEditorProps) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const [stageSize, setStageSize] = useState({ width: 800, height: 600 });
@@ -34,7 +106,8 @@ const CanvasEditor = ({
   const [zoom, setZoom] = useState(1);
   const [position, setPosition] = useState({ x: 0, y: 0 });
   const stageRef = useRef<any>(null);
-  
+  const [checkerboardPattern, setCheckerboardPattern] = useState<HTMLCanvasElement | null>(null);
+
   // Editor state
   const [currentTool, setCurrentTool] = useState<ToolType>('erase');
   const [brushSize, setBrushSize] = useState(20);
@@ -44,19 +117,29 @@ const CanvasEditor = ({
   const [cursorPos, setCursorPos] = useState<{ x: number; y: number } | null>(null);
   const [isApplyingErase, setIsApplyingErase] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  
+
+  // Inpainting state
+  const [inpaintingHistory, setInpaintingHistory] = useState<InpaintingOperation[]>([]);
+  const [baseImageUrl, setBaseImageUrl] = useState<string>(page.imageUrl);
+
   // Text tool state
   const [textElements, setTextElements] = useState<TextElement[]>([]);
   const [selectedTextId, setSelectedTextId] = useState<string | null>(null);
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
   const [textFormatting, setTextFormatting] = useState<TextFormatting>({
     fontFamily: "'Caveat', cursive",
-    fontSize: 24,
+    fontSize: 72 * 3, // Scaled for high-res PDF canvas (300 DPI)
     color: '#000000',
+    fontWeight: 'normal',
+    fontStyle: 'normal',
+    textDecoration: 'none',
+    align: 'left',
   });
   const transformerRef = useRef<any>(null);
   const textRefs = useRef<Map<string, any>>(new Map());
-  
+  const textBeforeEditRef = useRef<string>('');
+  const baseImageLayerRef = useRef<any>(null);
+
   // History management
   const {
     canUndo,
@@ -66,32 +149,141 @@ const CanvasEditor = ({
     redo,
     clearHistory,
     setInitialState,
+    restoreHistory,
+    history,
+    historyIndex,
   } = useHistory();
 
-  // Load page image
+  // Initialize checkerboard pattern on component mount
   useEffect(() => {
+    const pattern = createCheckerboardPattern();
+    setCheckerboardPattern(pattern);
+  }, []);
+
+  // Load page image and restore state if available
+  useEffect(() => {
+    // Reset pageImage to null first to ensure clean state
+    setPageImage(null);
+    
+    // Try to load saved page state
+    const savedState = loadPageState ? loadPageState(page.pageNumber) : null;
+
     const img = new window.Image();
-    img.src = page.imageUrl;
+    // Use saved imageUrl if available (for inpainted images), otherwise use page.imageUrl
+    const imageUrlToLoad = savedState?.imageUrl || page.imageUrl;
+    
+    // Add cache-busting timestamp to prevent stale cache issues
+    const cacheBustUrl = `${imageUrlToLoad}?t=${Date.now()}`;
+    
+    console.log('[CanvasEditor] Loading image:', cacheBustUrl);
+    
+    // Set crossOrigin to handle CORS properly
+    img.crossOrigin = 'anonymous';
+    img.src = cacheBustUrl;
+    
     img.onload = () => {
+      console.log('[CanvasEditor] Image loaded successfully:', img.width, 'x', img.height);
+      // Set the image state which will trigger re-render
       setPageImage(img);
       // Fit to screen on initial load
       fitToScreen(img.width, img.height);
     };
     
-    // Reset state when page changes
-    const initialStrokes: Stroke[] = [];
-    const initialTextElements = page.textElements || [];
-    
-    setStrokes(initialStrokes);
-    setTextElements(initialTextElements);
-    
-    // Clear history and set initial state
-    clearHistory();
-    setInitialState({
-      strokes: initialStrokes,
-      textElements: initialTextElements,
-    });
-  }, [page.imageUrl, page.textElements, clearHistory, setInitialState]);
+    img.onerror = (error) => {
+      // Comprehensive error logging with URL and error details
+      console.error('[CanvasEditor] Image failed to load:', {
+        url: cacheBustUrl,
+        originalUrl: imageUrlToLoad,
+        error: error,
+        errorMessage: typeof error === 'string' ? error : (error as Event).type || 'Unknown error',
+        pageNumber: page.pageNumber
+      });
+      
+      // Show error toast notification to user
+      setErrorMessage('Failed to load PDF page. Please try refreshing or re-uploading the document.');
+    };
+
+    if (savedState) {
+      // Restore saved state
+      setBaseImageUrl(savedState.imageUrl);
+      setTextElements(savedState.textElements || []);
+      setStrokes(savedState.strokes || []);
+      setInpaintingHistory(savedState.inpaintingHistory || []);
+
+      // Restore history stack
+      if (savedState.historyStack && savedState.historyStack.length > 0) {
+        // Reconstruct snapshots from history entries
+        const reconstructedSnapshots: any[] = [
+          {
+            strokes: [],
+            textElements: [],
+          }
+        ];
+        
+        savedState.historyStack.forEach((entry: any) => {
+          if (entry.data?.snapshot) {
+            reconstructedSnapshots.push(entry.data.snapshot);
+          }
+        });
+
+        restoreHistory(savedState.historyStack, savedState.historyIndex, reconstructedSnapshots);
+      } else {
+        // No history to restore, set initial state
+        clearHistory();
+        setInitialState({
+          strokes: savedState.strokes || [],
+          textElements: savedState.textElements || [],
+        });
+      }
+    } else {
+      // No saved state - initialize with default values
+      const initialStrokes: Stroke[] = [];
+      const initialTextElements = page.textElements || [];
+
+      setStrokes(initialStrokes);
+      setTextElements(initialTextElements);
+      setBaseImageUrl(page.imageUrl);
+      setInpaintingHistory([]);
+
+      // Clear history and set initial state
+      clearHistory();
+      setInitialState({
+        strokes: initialStrokes,
+        textElements: initialTextElements,
+      });
+    }
+  }, [page.pageNumber]); // Only depend on page number changes, not imageUrl to avoid reloading after inpainting
+
+  // Force layer redraw when pageImage changes
+  useEffect(() => {
+    if (pageImage && baseImageLayerRef.current) {
+      console.log('[CanvasEditor] Forcing layer redraw after pageImage update');
+      // Use requestAnimationFrame to ensure the layer is ready
+      requestAnimationFrame(() => {
+        if (baseImageLayerRef.current) {
+          baseImageLayerRef.current.batchDraw();
+        }
+      });
+    }
+  }, [pageImage]);
+
+  // Save page state when switching pages (cleanup function)
+  useEffect(() => {
+    return () => {
+      // Save current page state before unmounting or page change
+      if (savePageState) {
+        savePageState(page.pageNumber, {
+          pageNumber: page.pageNumber,
+          imageUrl: baseImageUrl,
+          textElements: textElements,
+          strokes: strokes,
+          inpaintingHistory: inpaintingHistory,
+          historyStack: history,
+          historyIndex: historyIndex,
+        });
+      }
+    };
+  }, [page.pageNumber, baseImageUrl, textElements, strokes, inpaintingHistory, history, historyIndex, savePageState]);
 
   // Handle container resize
   useEffect(() => {
@@ -135,6 +327,19 @@ const CanvasEditor = ({
       }
 
       if (e.key === 'Escape') {
+        // Add to history if text changed during editing
+        const currentText = textElement.text;
+        if (textBeforeEditRef.current !== currentText) {
+          addHistoryEntry('text', {
+            textId: editingTextId,
+            oldText: textBeforeEditRef.current,
+            newText: currentText,
+            snapshot: {
+              strokes: strokes,
+              textElements: textElements,
+            },
+          });
+        }
         setEditingTextId(null);
         setSelectedTextId(null);
         return;
@@ -244,19 +449,25 @@ const CanvasEditor = ({
   // Throttle drag updates to maintain 30+ FPS during pan operations
   const handleDragMove = useCallback(
     throttle((e: any) => {
-      setPosition({
-        x: e.target.x(),
-        y: e.target.y(),
-      });
+      // Only handle Stage drag, not text element drag
+      if (e.target === e.target.getStage()) {
+        setPosition({
+          x: e.target.x(),
+          y: e.target.y(),
+        });
+      }
     }, 33), // 33ms = ~30 FPS
     []
   );
 
   const handleDragEnd = (e: any) => {
-    setPosition({
-      x: e.target.x(),
-      y: e.target.y(),
-    });
+    // Only handle Stage drag, not text element drag
+    if (e.target === e.target.getStage()) {
+      setPosition({
+        x: e.target.x(),
+        y: e.target.y(),
+      });
+    }
   };
 
   const handleFitToScreen = () => {
@@ -281,21 +492,21 @@ const CanvasEditor = ({
   const handleMouseDown = (e: any) => {
     // Check if clicking on stage background (not on a shape)
     const clickedOnEmpty = e.target === e.target.getStage();
-    
+
     if (currentTool === 'text' && clickedOnEmpty) {
       // Create new text element at click position
       const stage = stageRef.current;
       if (!stage) return;
-      
+
       const pos = stage.getPointerPosition();
       const transform = stage.getAbsoluteTransform().copy().invert();
       const localPos = transform.point(pos);
-      
+
       // Constrain to page boundaries
       if (!pageImage) return;
       const constrainedX = Math.max(0, Math.min(localPos.x, pageImage.width - 100));
       const constrainedY = Math.max(0, Math.min(localPos.y, pageImage.height - 50));
-      
+
       const newTextElement: TextElement = {
         id: `text-${Date.now()}-${Math.random()}`,
         text: '',
@@ -305,13 +516,17 @@ const CanvasEditor = ({
         fontFamily: textFormatting.fontFamily,
         color: textFormatting.color,
         rotation: 0,
+        fontWeight: textFormatting.fontWeight || 'normal',
+        fontStyle: textFormatting.fontStyle || 'normal',
+        textDecoration: textFormatting.textDecoration || 'none',
+        align: textFormatting.align || 'left',
       };
-      
+
       const updatedElements = [...textElements, newTextElement];
       setTextElements(updatedElements);
       setEditingTextId(newTextElement.id);
       setSelectedTextId(newTextElement.id);
-      
+
       // Add to history
       addHistoryEntry('text', {
         textElement: newTextElement,
@@ -320,27 +535,40 @@ const CanvasEditor = ({
           textElements: updatedElements,
         },
       });
-      
+
       return;
     }
-    
+
     if (currentTool === 'text' && !clickedOnEmpty) {
       // Clicking outside text box finalizes it
       if (editingTextId) {
+        // Add to history if text changed during editing
+        const textElement = textElements.find(t => t.id === editingTextId);
+        if (textElement && textBeforeEditRef.current !== textElement.text) {
+          addHistoryEntry('text', {
+            textId: editingTextId,
+            oldText: textBeforeEditRef.current,
+            newText: textElement.text,
+            snapshot: {
+              strokes: strokes,
+              textElements: textElements,
+            },
+          });
+        }
         setEditingTextId(null);
       }
       return;
     }
-    
+
     if (currentTool !== 'erase') return;
-    
+
     const stage = stageRef.current;
     if (!stage) return;
-    
+
     const pos = stage.getPointerPosition();
     const transform = stage.getAbsoluteTransform().copy().invert();
     const localPos = transform.point(pos);
-    
+
     setIsDrawing(true);
     setCurrentStroke([localPos.x, localPos.y]);
   };
@@ -348,27 +576,27 @@ const CanvasEditor = ({
   const handleMouseMove = () => {
     const stage = stageRef.current;
     if (!stage) return;
-    
+
     const pos = stage.getPointerPosition();
     const transform = stage.getAbsoluteTransform().copy().invert();
     const localPos = transform.point(pos);
-    
+
     // Update cursor position for brush cursor
     if (currentTool === 'erase') {
       setCursorPos(localPos);
     }
-    
+
     // Draw stroke if mouse is down
     if (!isDrawing || currentTool !== 'erase') return;
-    
+
     setCurrentStroke((prev) => [...prev, localPos.x, localPos.y]);
   };
 
   const handleMouseUp = () => {
     if (!isDrawing || currentTool !== 'erase') return;
-    
+
     setIsDrawing(false);
-    
+
     // Save the completed stroke
     if (currentStroke.length >= 4) {
       const newStroke: Stroke = {
@@ -377,10 +605,10 @@ const CanvasEditor = ({
         brushSize: brushSize,
         timestamp: Date.now(),
       };
-      
+
       const newStrokes = [...strokes, newStroke];
       setStrokes(newStrokes);
-      
+
       // Add to history with snapshot
       addHistoryEntry('erase', {
         stroke: newStroke,
@@ -390,7 +618,7 @@ const CanvasEditor = ({
         },
       });
     }
-    
+
     setCurrentStroke([]);
   };
 
@@ -405,12 +633,24 @@ const CanvasEditor = ({
   const handleTextClick = (textId: string) => {
     if (currentTool === 'text') {
       setSelectedTextId(textId);
+      // Don't immediately enter edit mode - let user double-click to edit
+    }
+  };
+
+  const handleTextDoubleClick = (textId: string) => {
+    if (currentTool === 'text') {
+      setSelectedTextId(textId);
       setEditingTextId(textId);
+      // Store initial text for history tracking
+      const textElement = textElements.find(t => t.id === textId);
+      if (textElement) {
+        textBeforeEditRef.current = textElement.text;
+      }
     }
   };
 
   const handleTextChange = (textId: string, newText: string) => {
-    const updatedElements = textElements.map(t => 
+    const updatedElements = textElements.map(t =>
       t.id === textId ? { ...t, text: newText } : t
     );
     setTextElements(updatedElements);
@@ -418,16 +658,16 @@ const CanvasEditor = ({
 
   const handleTextDragEnd = (textId: string, newX: number, newY: number) => {
     if (!pageImage) return;
-    
+
     // Constrain to page boundaries
     const constrainedX = Math.max(0, Math.min(newX, pageImage.width - 100));
     const constrainedY = Math.max(0, Math.min(newY, pageImage.height - 50));
-    
-    const updatedElements = textElements.map(t => 
+
+    const updatedElements = textElements.map(t =>
       t.id === textId ? { ...t, x: constrainedX, y: constrainedY } : t
     );
     setTextElements(updatedElements);
-    
+
     // Add to history
     addHistoryEntry('move', {
       textId,
@@ -441,11 +681,11 @@ const CanvasEditor = ({
   };
 
   const handleTextTransform = (textId: string, newAttrs: Partial<TextElement>) => {
-    const updatedElements = textElements.map(t => 
+    const updatedElements = textElements.map(t =>
       t.id === textId ? { ...t, ...newAttrs } : t
     );
     setTextElements(updatedElements);
-    
+
     // Add to history
     addHistoryEntry('move', {
       textId,
@@ -462,27 +702,67 @@ const CanvasEditor = ({
     // Clicking on empty area deselects text
     const clickedOnEmpty = e.target === e.target.getStage();
     if (clickedOnEmpty && selectedTextId) {
+      // Add to history if text changed during editing
+      if (editingTextId) {
+        const textElement = textElements.find(t => t.id === editingTextId);
+        if (textElement && textBeforeEditRef.current !== textElement.text) {
+          addHistoryEntry('text', {
+            textId: editingTextId,
+            oldText: textBeforeEditRef.current,
+            newText: textElement.text,
+            snapshot: {
+              strokes: strokes,
+              textElements: textElements,
+            },
+          });
+        }
+      }
       setSelectedTextId(null);
       setEditingTextId(null);
     }
   };
 
+  const handleDeleteText = () => {
+    if (!selectedTextId) return;
+
+    const textToDelete = textElements.find(t => t.id === selectedTextId);
+    if (!textToDelete) return;
+
+    const updatedElements = textElements.filter(t => t.id !== selectedTextId);
+    setTextElements(updatedElements);
+    setSelectedTextId(null);
+    setEditingTextId(null);
+
+    // Add to history
+    addHistoryEntry('delete', {
+      textElement: textToDelete,
+      snapshot: {
+        strokes: strokes,
+        textElements: updatedElements,
+      },
+    });
+  };
+
   const handleTextFormattingChange = (formatting: Partial<TextFormatting>) => {
     const newFormatting = { ...textFormatting, ...formatting };
     setTextFormatting(newFormatting);
-    
+
     // Apply to selected text if any
     if (selectedTextId) {
-      const updatedElements = textElements.map(t => 
+      const updatedElements = textElements.map(t =>
         t.id === selectedTextId ? {
           ...t,
           fontFamily: formatting.fontFamily ?? t.fontFamily,
           fontSize: formatting.fontSize ?? t.fontSize,
           color: formatting.color ?? t.color,
+          fontWeight: formatting.fontWeight ?? t.fontWeight,
+          fontStyle: formatting.fontStyle ?? t.fontStyle,
+          textDecoration: formatting.textDecoration ?? t.textDecoration,
+          align: formatting.align ?? t.align,
         } : t
       );
       setTextElements(updatedElements);
-      
+
       // Add to history
       addHistoryEntry('format', {
         textId: selectedTextId,
@@ -500,18 +780,68 @@ const CanvasEditor = ({
   const handleUndo = () => {
     const snapshot = undo();
     if (snapshot) {
+      // Apply snapshot to both strokes and textElements
       setStrokes(snapshot.strokes);
       setTextElements(snapshot.textElements);
+      
+      // Clear any active selections to avoid confusion
+      setSelectedTextId(null);
+      setEditingTextId(null);
     }
   };
 
   const handleRedo = () => {
     const snapshot = redo();
     if (snapshot) {
+      // Apply snapshot to both strokes and textElements
       setStrokes(snapshot.strokes);
       setTextElements(snapshot.textElements);
+      
+      // Clear any active selections to avoid confusion
+      setSelectedTextId(null);
+      setEditingTextId(null);
     }
   };
+
+  // Handle global keyboard shortcuts (when not editing text)
+  useEffect(() => {
+    const handleKeyboardShortcuts = (e: KeyboardEvent) => {
+      // Don't handle shortcuts while editing text content
+      if (editingTextId) return;
+
+      // Ctrl+Z / Cmd+Z for Undo
+      if ((e.ctrlKey || e.metaKey) && e.key === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        handleUndo();
+        return;
+      }
+
+      // Ctrl+Y / Cmd+Shift+Z for Redo
+      if ((e.ctrlKey && e.key === 'y') || (e.metaKey && e.shiftKey && e.key === 'z')) {
+        e.preventDefault();
+        handleRedo();
+        return;
+      }
+
+      // Delete or Backspace to delete selected text (only when text is selected but not being edited)
+      if (selectedTextId && (e.key === 'Delete' || e.key === 'Backspace')) {
+        e.preventDefault();
+        handleDeleteText();
+        return;
+      }
+
+      // Escape to deselect
+      if (e.key === 'Escape' && selectedTextId) {
+        e.preventDefault();
+        setSelectedTextId(null);
+        setEditingTextId(null);
+        return;
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyboardShortcuts);
+    return () => window.removeEventListener('keydown', handleKeyboardShortcuts);
+  }, [editingTextId, selectedTextId]);
 
   // Apply erase handler
   const handleApplyErase = async () => {
@@ -520,104 +850,143 @@ const CanvasEditor = ({
       setTimeout(() => setErrorMessage(null), 3000);
       return;
     }
-    
+
     if (!pageImage) return;
-    
+
     setIsApplyingErase(true);
-    
+
     try {
       // Generate mask image from strokes
       const maskCanvas = document.createElement('canvas');
       maskCanvas.width = pageImage.width;
       maskCanvas.height = pageImage.height;
       const ctx = maskCanvas.getContext('2d');
-      
+
       if (!ctx) {
         throw new Error('Failed to create canvas context');
       }
-      
+
       // Fill with black (keep)
       ctx.fillStyle = 'black';
       ctx.fillRect(0, 0, maskCanvas.width, maskCanvas.height);
-      
+
       // Draw strokes in white (erase)
       ctx.strokeStyle = 'white';
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-      
+
       strokes.forEach((stroke) => {
         ctx.lineWidth = stroke.brushSize;
         ctx.beginPath();
-        
+
         for (let i = 0; i < stroke.points.length; i += 2) {
           const x = stroke.points[i];
           const y = stroke.points[i + 1];
-          
+
           if (i === 0) {
             ctx.moveTo(x, y);
           } else {
             ctx.lineTo(x, y);
           }
         }
-        
+
         ctx.stroke();
       });
-      
+
       // Convert mask to base64
       const maskDataUrl = maskCanvas.toDataURL('image/png');
       const maskBase64 = maskDataUrl.split(',')[1];
-      
+
+      // Extract document_id from the original page URL (not baseImageUrl which may be inpainted)
+      // URL format: /api/pages/{document_id}/{page_number} or /api/pages/{document_id}/{page_number}/inpainted
+      const urlParts = page.imageUrl.split('/');
+      const documentId = urlParts[3]; // Index 3 is always the document_id
+
       // Call inpainting API
       const response = await api.post('/inpaint', {
-        document_id: page.imageUrl.split('/')[3], // Extract document_id from URL
+        document_id: documentId,
         page_number: page.pageNumber,
         mask_data: maskBase64,
       });
-      
-      // Load the inpainted image
+
+      // Store inpainting operation in history
+      const operation: InpaintingOperation = {
+        id: `inpaint-${Date.now()}-${Math.random()}`,
+        timestamp: Date.now(),
+        originalImageUrl: baseImageUrl,
+        resultImageUrl: response.data.inpainted_image_url,
+        maskData: maskBase64,
+      };
+
+      setInpaintingHistory(prev => [...prev, operation]);
+
+      // Load the inpainted image with cache-busting timestamp
+      // This ensures the browser doesn't use a cached version of the image
       const inpaintedImg = new window.Image();
-      inpaintedImg.src = response.data.inpainted_image_url;
+      const cacheBustUrl = `${response.data.inpainted_image_url}?t=${Date.now()}`;
       
+      console.log('[CanvasEditor] Loading inpainted image:', cacheBustUrl);
+      inpaintedImg.src = cacheBustUrl;
+
       await new Promise<void>((resolve, reject) => {
         inpaintedImg.onload = () => {
+          console.log('[CanvasEditor] Inpainted image loaded successfully:', inpaintedImg.width, 'x', inpaintedImg.height);
           setPageImage(inpaintedImg);
-          
-          // Clear strokes after successful inpainting
+
+          // Update base image to the inpainted result (with cache-busting URL)
+          setBaseImageUrl(cacheBustUrl);
+
+          // Clear strokes after successful inpainting but preserve text elements
           const newStrokes: Stroke[] = [];
           setStrokes(newStrokes);
-          
-          // Clear history and reset to initial state
-          clearHistory();
-          setInitialState({
-            strokes: newStrokes,
-            textElements: textElements,
+
+          // DO NOT clear history stack - only update the current state
+          // Add inpainting action to history
+          addHistoryEntry('erase', {
+            type: 'inpaint',
+            operation: operation,
+            snapshot: {
+              strokes: newStrokes,
+              textElements: textElements,
+            },
           });
-          
-          // Mark page as modified
+
+          // Mark page as modified (use cache-busting URL)
           if (onPageModified) {
             onPageModified({
               ...page,
-              imageUrl: response.data.inpainted_image_url,
+              imageUrl: cacheBustUrl,
               isModified: true,
             });
           }
-          
+
           resolve();
         };
-        inpaintedImg.onerror = () => reject(new Error('Failed to load inpainted image'));
+        
+        inpaintedImg.onerror = (error) => {
+          // Comprehensive error logging for inpainted image load failures
+          console.error('[CanvasEditor] Inpainted image failed to load:', {
+            url: cacheBustUrl,
+            originalUrl: response.data.inpainted_image_url,
+            error: error,
+            errorMessage: typeof error === 'string' ? error : (error as Event).type || 'Unknown error',
+            pageNumber: page.pageNumber
+          });
+          reject(new Error('Failed to load inpainted image'));
+        };
       });
-      
+
     } catch (error: any) {
       console.error('Inpainting error:', error);
-      
+
       let errorMsg: string = ERROR_MESSAGES.INPAINTING_FAILED;
-      
+
       if (error.response?.status === 503) {
         errorMsg = 'Service unavailable. Please try again later.';
       } else if (!error.response) {
         errorMsg = ERROR_MESSAGES.NETWORK_ERROR;
       }
-      
+
       setErrorMessage(errorMsg);
       setTimeout(() => setErrorMessage(null), 5000);
     } finally {
@@ -650,29 +1019,45 @@ const CanvasEditor = ({
       if (!textElement.text) return; // Skip empty text
 
       ctx.save();
-      
+
       // Apply transformations
       ctx.translate(textElement.x, textElement.y);
       ctx.rotate((textElement.rotation * Math.PI) / 180);
-      
-      // Set text properties
-      ctx.font = `${textElement.fontSize}px ${textElement.fontFamily}`;
+
+      // Set text properties with formatting
+      const fontStyle = textElement.fontStyle || 'normal';
+      const fontWeight = textElement.fontWeight || 'normal';
+      ctx.font = `${fontStyle} ${fontWeight} ${textElement.fontSize}px ${textElement.fontFamily}`;
       ctx.fillStyle = textElement.color;
       ctx.textBaseline = 'top';
-      
+      ctx.textAlign = textElement.align || 'left';
+
       // Handle multi-line text
       const lines = textElement.text.split('\n');
       lines.forEach((line, index) => {
-        ctx.fillText(line, 0, index * textElement.fontSize * 1.2);
+        const yPos = index * textElement.fontSize * 1.2;
+        ctx.fillText(line, 0, yPos);
+        
+        // Apply underline if needed
+        if (textElement.textDecoration === 'underline') {
+          const metrics = ctx.measureText(line);
+          const underlineY = yPos + textElement.fontSize;
+          ctx.beginPath();
+          ctx.moveTo(0, underlineY);
+          ctx.lineTo(metrics.width, underlineY);
+          ctx.strokeStyle = textElement.color;
+          ctx.lineWidth = Math.max(1, textElement.fontSize / 20);
+          ctx.stroke();
+        }
       });
-      
+
       ctx.restore();
     });
 
     // Convert to base64
     const dataUrl = canvas.toDataURL('image/png');
     const base64 = dataUrl.split(',')[1];
-    
+
     return base64;
   }, [pageImage, textElements]);
 
@@ -681,43 +1066,25 @@ const CanvasEditor = ({
     if (onGetFlattenedImage) {
       onGetFlattenedImage(getFlattenedImage);
     }
-  }, [getFlattenedImage, onGetFlattenedImage]);
+  }, [getFlattenedImage, onGetFlattenedImage]); // Update when function changes
 
-  // Update parent when text elements change
-  useEffect(() => {
-    if (onPageModified && textElements.length > 0) {
-      onPageModified({
-        ...page,
-        textElements: textElements,
-        isModified: true,
-      });
-    }
-  }, [textElements]); // Only track textElements changes, not page or onPageModified to avoid loops
+  // Update parent when text elements change - DISABLED to prevent infinite loop
+  // The parent will get updates through savePageState instead
+  // useEffect(() => {
+  //   if (onPageModified && textElements.length > 0) {
+  //     onPageModified({
+  //       ...page,
+  //       textElements: textElements,
+  //       isModified: true,
+  //     });
+  //   }
+  // }, [textElements]);
+
+  // Debug logging
+  console.log('[CanvasEditor] Render - pageImage:', !!pageImage, 'stageSize:', stageSize, 'zoom:', zoom);
 
   return (
     <div className="canvas-editor">
-      <Toolbar
-        currentTool={currentTool}
-        brushSize={brushSize}
-        textFormatting={textFormatting}
-        zoom={zoom}
-        canUndo={canUndo}
-        canRedo={canRedo}
-        onToolChange={setCurrentTool}
-        onBrushSizeChange={setBrushSize}
-        onTextFormattingChange={handleTextFormattingChange}
-        onZoomIn={handleZoomIn}
-        onZoomOut={handleZoomOut}
-        onFitToScreen={handleFitToScreen}
-        onUndo={handleUndo}
-        onRedo={handleRedo}
-        onApplyErase={handleApplyErase}
-        isApplyingErase={isApplyingErase}
-        onExport={onExport}
-        isExporting={isExporting}
-        hasDocument={hasDocument}
-      />
-
       <div ref={containerRef} className="canvas-container">
         <Stage
           ref={stageRef}
@@ -729,8 +1096,8 @@ const CanvasEditor = ({
           y={position.y}
           scaleX={zoom}
           scaleY={zoom}
-          onDragMove={handleDragMove}
-          onDragEnd={handleDragEnd}
+          onDragMove={isDraggable ? handleDragMove : undefined}
+          onDragEnd={isDraggable ? handleDragEnd : undefined}
           onMouseDown={handleMouseDown}
           onMouseMove={handleMouseMove}
           onMouseUp={handleMouseUp}
@@ -739,7 +1106,7 @@ const CanvasEditor = ({
           style={{ cursor: currentTool === 'erase' ? 'none' : currentTool === 'text' ? 'text' : 'default' }}
         >
           {/* Layer 1: Base Image Layer */}
-          <Layer name="baseImage" listening={false}>
+          <Layer name="baseImage" listening={false} ref={baseImageLayerRef}>
             {pageImage && (
               <KonvaImage
                 image={pageImage}
@@ -747,7 +1114,6 @@ const CanvasEditor = ({
                 y={0}
                 width={pageImage.width}
                 height={pageImage.height}
-                perfectDrawEnabled={false}
               />
             )}
           </Layer>
@@ -755,29 +1121,21 @@ const CanvasEditor = ({
           {/* Layer 2: Erase Mask Layer */}
           <Layer name="eraseMask">
             {/* Render completed strokes */}
-            {strokes.map((stroke) => (
-              <Line
+            {checkerboardPattern && strokes.map((stroke) => (
+              <PatternStroke
                 key={stroke.id}
                 points={stroke.points}
-                stroke="rgba(255, 0, 0, 0.5)"
-                strokeWidth={stroke.brushSize}
-                tension={0.5}
-                lineCap="round"
-                lineJoin="round"
-                globalCompositeOperation="source-over"
+                brushSize={stroke.brushSize}
+                patternImage={checkerboardPattern}
               />
             ))}
-            
+
             {/* Render current stroke being drawn */}
-            {isDrawing && currentStroke.length >= 4 && (
-              <Line
+            {checkerboardPattern && isDrawing && currentStroke.length >= 4 && (
+              <PatternStroke
                 points={currentStroke}
-                stroke="rgba(255, 0, 0, 0.5)"
-                strokeWidth={brushSize}
-                tension={0.5}
-                lineCap="round"
-                lineJoin="round"
-                globalCompositeOperation="source-over"
+                brushSize={brushSize}
+                patternImage={checkerboardPattern}
               />
             )}
           </Layer>
@@ -802,9 +1160,15 @@ const CanvasEditor = ({
                 fontFamily={textElement.fontFamily}
                 fill={textElement.color}
                 rotation={textElement.rotation}
-                draggable={currentTool === 'text' && selectedTextId === textElement.id}
+                fontStyle={`${textElement.fontStyle || 'normal'} ${textElement.fontWeight || 'normal'}`}
+                textDecoration={textElement.textDecoration || 'none'}
+                align={textElement.align || 'left'}
+                width={pageImage ? pageImage.width * 0.8 : undefined}
+                draggable={currentTool === 'text' && selectedTextId === textElement.id && editingTextId !== textElement.id}
                 onClick={() => handleTextClick(textElement.id)}
+                onDblClick={() => handleTextDoubleClick(textElement.id)}
                 onTap={() => handleTextClick(textElement.id)}
+                onDblTap={() => handleTextDoubleClick(textElement.id)}
                 onDragEnd={(e) => {
                   handleTextDragEnd(textElement.id, e.target.x(), e.target.y());
                 }}
@@ -812,11 +1176,11 @@ const CanvasEditor = ({
                   const node = e.target;
                   const scaleX = node.scaleX();
                   const scaleY = node.scaleY();
-                  
+
                   // Reset scale and apply to fontSize
                   node.scaleX(1);
                   node.scaleY(1);
-                  
+
                   handleTextTransform(textElement.id, {
                     x: node.x(),
                     y: node.y(),
@@ -875,10 +1239,36 @@ const CanvasEditor = ({
       {isApplyingErase && (
         <LoadingSpinner
           size="large"
-          message="Applying AI inpainting..."
+          message="Applying Generative Fill..."
           overlay={true}
         />
       )}
+
+      {/* Toolbar */}
+      <Toolbar
+        currentTool={currentTool}
+        brushSize={brushSize}
+        textFormatting={textFormatting}
+        zoom={zoom}
+        canUndo={canUndo}
+        canRedo={canRedo}
+        onToolChange={setCurrentTool}
+        onBrushSizeChange={setBrushSize}
+        onTextFormattingChange={handleTextFormattingChange}
+        onZoomIn={handleZoomIn}
+        onZoomOut={handleZoomOut}
+        onFitToScreen={handleFitToScreen}
+        onUndo={handleUndo}
+        onRedo={handleRedo}
+        onApplyErase={handleApplyErase}
+        isApplyingErase={isApplyingErase}
+        onExport={onExport}
+        isExporting={isExporting}
+        hasDocument={hasDocument}
+        selectedTextId={selectedTextId}
+        onDeleteText={handleDeleteText}
+        selectedTextFormatting={selectedTextId ? textElements.find(t => t.id === selectedTextId) : undefined}
+      />
     </div>
   );
 };

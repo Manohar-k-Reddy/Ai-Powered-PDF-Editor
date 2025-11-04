@@ -1,11 +1,12 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useCallback } from 'react';
 import DocumentUpload from './components/DocumentUpload';
 import PageThumbnails from './components/PageThumbnails';
 import CanvasEditor from './components/CanvasEditor';
 import Toast from './components/Toast';
 import LoadingSpinner from './components/LoadingSpinner';
 import BrowserCompatibilityWarning from './components/BrowserCompatibilityWarning';
-import { Document as DocumentType, Page, PageInfo, ExportRequest, ExportPageData } from './types';
+import { Document as DocumentType, Page, ExportRequest, ExportPageData } from './types';
+import { PageState } from './types/editor';
 import { PERFORMANCE_CONSTRAINTS } from './utils/constants';
 import api from './utils/api';
 import './App.css';
@@ -17,6 +18,23 @@ function App() {
   const [isLoadingPage, setIsLoadingPage] = useState<boolean>(false);
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [showToast, setShowToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
+  
+  // Page state management for persistence across page switches
+  const [pageStates, setPageStates] = useState<Map<number, PageState>>(new Map());
+
+  // Save page state for persistence
+  const savePageState = useCallback((pageNumber: number, state: PageState) => {
+    setPageStates(prev => {
+      const newMap = new Map(prev);
+      newMap.set(pageNumber, state);
+      return newMap;
+    });
+  }, []);
+
+  // Load page state from persistence
+  const loadPageState = useCallback((pageNumber: number): PageState | null => {
+    return pageStates.get(pageNumber) || null;
+  }, [pageStates]);
 
   const handleUploadComplete = (sessionId: string, documentId: string, pages: any[]) => {
     // Convert PageInfo to Page objects (handle both snake_case and camelCase)
@@ -154,12 +172,18 @@ function App() {
           // Current page - use the flattening function
           imageData = await currentPageFlattenRef.current();
         } else {
-          // Other pages - load the image and convert to base64
-          // If the page was modified (inpainted), use the modified image
-          // Otherwise, use the original image
+          // Other pages - check if we have saved state with inpainted image or text elements
+          const savedState = pageStates.get(page.pageNumber);
+          
+          // Use saved imageUrl if available (for inpainted images), otherwise use page.imageUrl
+          const imageUrlToUse = savedState?.imageUrl || page.imageUrl;
+          
+          // Use saved textElements if available, otherwise use page.textElements
+          const textElementsToUse = savedState?.textElements || page.textElements || [];
+          
           const img = new Image();
           img.crossOrigin = 'anonymous';
-          img.src = page.imageUrl;
+          img.src = imageUrlToUse;
 
           await new Promise<void>((resolve, reject) => {
             img.onload = () => resolve();
@@ -178,21 +202,39 @@ function App() {
 
           ctx.drawImage(img, 0, 0);
 
-          // If page has text elements, draw them
-          if (page.textElements && page.textElements.length > 0) {
-            page.textElements.forEach((textElement) => {
+          // Draw text elements if any
+          if (textElementsToUse.length > 0) {
+            textElementsToUse.forEach((textElement: any) => {
               if (!textElement.text) return;
 
               ctx.save();
               ctx.translate(textElement.x, textElement.y);
               ctx.rotate((textElement.rotation * Math.PI) / 180);
-              ctx.font = `${textElement.fontSize}px ${textElement.fontFamily}`;
+              
+              // Apply text formatting
+              const fontStyle = textElement.fontStyle || 'normal';
+              const fontWeight = textElement.fontWeight || 'normal';
+              ctx.font = `${fontStyle} ${fontWeight} ${textElement.fontSize}px ${textElement.fontFamily}`;
               ctx.fillStyle = textElement.color;
               ctx.textBaseline = 'top';
+              ctx.textAlign = textElement.align || 'left';
 
               const lines = textElement.text.split('\n');
-              lines.forEach((line, index) => {
-                ctx.fillText(line, 0, index * textElement.fontSize * 1.2);
+              lines.forEach((line: string, index: number) => {
+                const yPos = index * textElement.fontSize * 1.2;
+                ctx.fillText(line, 0, yPos);
+                
+                // Apply underline if needed
+                if (textElement.textDecoration === 'underline') {
+                  const metrics = ctx.measureText(line);
+                  const underlineY = yPos + textElement.fontSize;
+                  ctx.beginPath();
+                  ctx.moveTo(0, underlineY);
+                  ctx.lineTo(metrics.width, underlineY);
+                  ctx.strokeStyle = textElement.color;
+                  ctx.lineWidth = Math.max(1, textElement.fontSize / 20);
+                  ctx.stroke();
+                }
               });
 
               ctx.restore();
@@ -295,6 +337,7 @@ function App() {
                   </div>
                 ) : currentPageImage ? (
                   <CanvasEditor 
+                    key={`page-${currentPageNumber}`}
                     page={document.pages[currentPageNumber - 1]}
                     onPageModified={(modifiedPage) => {
                       // Update the page in the document
@@ -310,6 +353,8 @@ function App() {
                     isExporting={isExporting}
                     hasDocument={!!document}
                     onGetFlattenedImage={handleGetFlattenedImage}
+                    savePageState={savePageState}
+                    loadPageState={loadPageState}
                   />
                 ) : (
                   <div className="editor-placeholder">

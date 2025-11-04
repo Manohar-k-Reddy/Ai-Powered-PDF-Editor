@@ -6,34 +6,17 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  background-color: var(--bg-canvas);
 }
 
+/* Hide header - using sidebar branding instead */
 .App-header {
-  padding: 1rem 2rem;
-  text-align: center;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-  color: white;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
-  flex-shrink: 0;
-}
-
-.App-header h1 {
-  font-size: 2em;
-  line-height: 1.1;
-  margin-bottom: 0.25rem;
-}
-
-.App-header p {
-  font-size: 0.9em;
-  color: rgba(255, 255, 255, 0.9);
-  margin: 0;
+  display: none;
 }
 
 .App-main {
   flex: 1;
   display: flex;
-  align-items: center;
-  justify-content: center;
   padding: 0;
   min-height: 0;
   overflow: hidden;
@@ -43,15 +26,39 @@
   display: flex;
   width: 100%;
   height: 100%;
-  background-color: #ffffff;
+  background-color: var(--bg-canvas);
   overflow: hidden;
 }
 
+/* Left sidebar for page thumbnails - 256px fixed width */
+.page-thumbnails {
+  width: 256px;
+  flex-shrink: 0;
+  background-color: var(--bg-sidebar);
+  border-right: 2px solid var(--border-color);
+  box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
+  z-index: 10;
+}
+
+/* Center canvas area - flexible */
 .editor-content {
   flex: 1;
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  min-width: 0;
+  background-color: var(--bg-canvas);
+}
+
+/* Right sidebar for toolbar - 320px fixed width */
+.toolbar {
+  width: 320px;
+  flex-shrink: 0;
+  background-color: var(--bg-sidebar);
+  border-left: 2px solid var(--border-color);
+  box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
+  z-index: 10;
+  order: 3;
 }
 
 .editor-canvas-area {
@@ -59,7 +66,9 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background-color: #f7fafc;
+  background-color: var(--bg-canvas);
+  background-image: url('data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjAwIiBoZWlnaHQ9IjIwMCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48ZGVmcz48cGF0dGVybiBpZD0iZ3JpZCIgd2lkdGg9IjQwIiBoZWlnaHQ9IjQwIiBwYXR0ZXJuVW5pdHM9InVzZXJTcGFjZU9uVXNlIj48cGF0aCBkPSJNIDQwIDAgTCAwIDAgMCA0MCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJyZ2JhKDAsIDAsIDAsIDAuMDIpIiBzdHJva2Utd2lkdGg9IjEiLz48L3BhdHRlcm4+PC9kZWZzPjxyZWN0IHdpZHRoPSIxMDAlIiBoZWlnaHQ9IjEwMCUiIGZpbGw9InVybCgjZ3JpZCkiLz48L3N2Zz4=');
+  background-blend-mode: multiply;
   overflow: auto;
   position: relative;
 }

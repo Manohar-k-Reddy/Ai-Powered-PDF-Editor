@@ -44,6 +44,24 @@ export const TEXT_CONSTRAINTS = {
   ],
 } as const;
 
+// Font categories
+export const NORMAL_FONTS = [
+  { value: 'Arial', label: 'Arial' },
+  { value: 'Times New Roman', label: 'Times New Roman' },
+  { value: 'Georgia', label: 'Georgia' },
+  { value: 'Helvetica', label: 'Helvetica' },
+  { value: 'Verdana', label: 'Verdana' },
+] as const;
+
+export const HANDWRITTEN_FONTS = [
+  { value: "'Caveat', cursive", label: 'Caveat' },
+  { value: "'Indie Flower', cursive", label: 'Indie Flower' },
+  { value: "'Permanent Marker', cursive", label: 'Permanent Marker' },
+  { value: "'Shadows Into Light', cursive", label: 'Shadows Into Light' },
+  { value: "'Kalam', cursive", label: 'Kalam' },
+  { value: "'Patrick Hand', cursive", label: 'Patrick Hand' },
+] as const;
+
 // Performance constraints
 export const PERFORMANCE_CONSTRAINTS = {
   MAX_INPAINTING_TIME: 4000, // 4 seconds in milliseconds
