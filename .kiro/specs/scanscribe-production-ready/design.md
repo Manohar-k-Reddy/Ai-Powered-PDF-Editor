@@ -2,8 +2,767 @@
 
 ## Overview
 
-This design document outlines the technical approach for addressing critical production readiness issues in ScanScribe, including a PDF rendering bug fix, compressed export functionality, and deployment optimizations for Azure Container Apps (backend) and Vercel (frontend).
+This design document outlines the technical approach for addressing critical production readiness issues in ScanScribe, including two critical bug fixes (image clarity degradation and file size explosion), a PDF rendering bug fix, compressed export functionality, and deployment optimizations for Azure Container Apps (backend) and Vercel (frontend).
 
+## Critical Bug Fixes
+
+### Bug Fix 1: Image Clarity Degradation ("144p Bug")
+
+#### 1.1 Problem Analysis
+
+**Current Destructive Workflow**:
+1. Frontend sends full 300 DPI image (e.g., 2550x3300px) and mask to backend
+2. Backend resizes entire image down to 512x512 (makes text blurry)
+3. Runs inpainting on 512x512 blurry image
+4. Resizes 512x512 result back up to 2550x3300px
+5. Saves upscaled blurry image as new base image
+6. Each subsequent inpainting compounds the quality loss
+
+**Impact**: After one inpainting operation, digital text becomes unreadable ("144p quality"). A second operation makes it worse.
+
+#### 1.2 Solution Design: Non-Destructive Patch-Based Workflow
+
+**Architecture Overview**:
+
+```mermaid
+graph TD
+    A[Original 300 DPI Base Image<br>NEVER MODIFIED] --> B[User draws mask]
+    B --> C[Calculate bounding box<br>of mask region]
+    C --> D[Crop small region from<br>original image with padding]
+    D --> E[Crop corresponding<br>mask region]
+    E --> F[Resize ONLY crop<br>to 512x512]
+    F --> G[Run LaMa inpainting<br>on 512x512 crop]
+    G --> H[Resize 512x512 result<br>back to crop size]
+    H --> I[Return patch + x,y coords]
+    I --> J[Frontend layers patch<br>on top of original]
+    A --> J
+    J --> K[Pristine quality maintained!]
+```
+
+**Key Principles**:
+1. Original base image is immutable
+2. Only process the minimal required region
+3. Store inpainted results as separate patches with coordinates
+4. Render by layering patches on top of original
+
+#### 1.3 Backend Implementation
+
+**Updated Inpainting Service** (`backend/app/services/inpainting_service.py`):
+
+```python
+import numpy as np
+from PIL import Image
+from typing import Tuple, Dict
+import logging
+
+logger = logging.getLogger(__name__)
+
+class InpaintingService:
+    def __init__(self, model_path: str):
+        # Existing initialization code
+        pass
+    
+    def calculate_bounding_box(self, mask: np.ndarray, padding: int = 20) -> Tuple[int, int, int, int]:
+        """
+        Calculate bounding box of non-zero pixels in mask with padding.
+        
+        Args:
+            mask: Binary mask array (0 = keep, 255 = inpaint)
+            padding: Pixels to add around bounding box
+            
+        Returns:
+            Tuple of (x_min, y_min, x_max, y_max)
+        """
+        # Find all non-zero pixels
+        rows = np.any(mask > 0, axis=1)
+        cols = np.any(mask > 0, axis=0)
+        
+        if not np.any(rows) or not np.any(cols):
+            # No mask pixels found
+            return None
+        
+        y_min, y_max = np.where(rows)[0][[0, -1]]
+        x_min, x_max = np.where(cols)[0][[0, -1]]
+        
+        # Add padding
+        height, width = mask.shape
+        x_min = max(0, x_min - padding)
+        y_min = max(0, y_min - padding)
+        x_max = min(width, x_max + padding)
+        y_max = min(height, y_max + padding)
+        
+        logger.info(f"Bounding box: ({x_min}, {y_min}) to ({x_max}, {y_max})")
+        
+        return (x_min, y_min, x_max, y_max)
+    
+    def inpaint_patch(
+        self,
+        image_path: str,
+        mask_path: str,
+        output_path: str
+    ) -> Dict:
+        """
+        Perform patch-based inpainting that preserves original image quality.
+        
+        Args:
+            image_path: Path to original high-res image
+            mask_path: Path to mask image
+            output_path: Path to save inpainted patch
+            
+        Returns:
+            Dict with patch_path, x, y, width, height, processing_time
+        """
+        import time
+        start_time = time.time()
+        
+        # Load original image and mask
+        original_img = Image.open(image_path).convert('RGB')
+        mask_img = Image.open(mask_path).convert('L')
+        
+        logger.info(f"Original image size: {original_img.size}")
+        logger.info(f"Mask size: {mask_img.size}")
+        
+        # Convert to numpy arrays
+        original_array = np.array(original_img)
+        mask_array = np.array(mask_img)
+        
+        # Calculate bounding box of mask
+        bbox = self.calculate_bounding_box(mask_array, padding=20)
+        
+        if bbox is None:
+            raise ValueError("No mask pixels found")
+        
+        x_min, y_min, x_max, y_max = bbox
+        crop_width = x_max - x_min
+        crop_height = y_max - y_min
+        
+        logger.info(f"Crop size: {crop_width}x{crop_height}")
+        
+        # Crop the region from original image
+        cropped_img = original_img.crop((x_min, y_min, x_max, y_max))
+        cropped_mask = mask_img.crop((x_min, y_min, x_max, y_max))
+        
+        # Resize ONLY the crop to 512x512 for LaMa model
+        model_size = 512
+        cropped_img_resized = cropped_img.resize((model_size, model_size), Image.Resampling.LANCZOS)
+        cropped_mask_resized = cropped_mask.resize((model_size, model_size), Image.Resampling.LANCZOS)
+        
+        logger.info(f"Resized crop to {model_size}x{model_size} for model")
+        
+        # Convert to numpy for model
+        img_array = np.array(cropped_img_resized)
+        mask_array = np.array(cropped_mask_resized)
+        
+        # Run LaMa inpainting on 512x512 crop
+        inpainted_array = self._run_lama_model(img_array, mask_array)
+        
+        # Resize inpainted result back to original crop size
+        inpainted_img = Image.fromarray(inpainted_array)
+        inpainted_patch = inpainted_img.resize((crop_width, crop_height), Image.Resampling.LANCZOS)
+        
+        logger.info(f"Resized result back to {crop_width}x{crop_height}")
+        
+        # Save the patch
+        inpainted_patch.save(output_path, 'PNG')
+        
+        processing_time = time.time() - start_time
+        
+        logger.info(f"Patch-based inpainting completed in {processing_time:.3f}s")
+        
+        return {
+            'patch_path': output_path,
+            'x': x_min,
+            'y': y_min,
+            'width': crop_width,
+            'height': crop_height,
+            'processing_time': processing_time
+        }
+    
+    def _run_lama_model(self, image: np.ndarray, mask: np.ndarray) -> np.ndarray:
+        """
+        Run LaMa model on 512x512 image and mask.
+        
+        Args:
+            image: RGB image array (512x512x3)
+            mask: Grayscale mask array (512x512)
+            
+        Returns:
+            Inpainted RGB image array (512x512x3)
+        """
+        # Existing LaMa model inference code
+        # This should already work with 512x512 inputs
+        pass
+```
+
+**Updated Inpaint API Endpoint** (`backend/app/api/inpaint.py`):
+
+```python
+@router.post("/inpaint")
+async def inpaint_page(request: InpaintRequest) -> InpaintResponse:
+    """
+    Apply patch-based AI inpainting to remove content from a page.
+    Returns inpainted patch with coordinates for frontend layering.
+    """
+    try:
+        # Existing validation code...
+        
+        # Get paths to original page and mask
+        page_path = session_path / "pages" / f"page_{request.page_number:03d}.png"
+        mask_path = session_path / "masks" / f"mask_{request.page_number:03d}.png"
+        
+        # Create patches directory
+        patches_dir = session_path / "patches"
+        patches_dir.mkdir(exist_ok=True)
+        
+        # Generate unique patch filename
+        patch_filename = f"patch_{request.page_number:03d}_{int(time.time())}.png"
+        patch_path = patches_dir / patch_filename
+        
+        # Call patch-based inpainting
+        result = inpainting_service.inpaint_patch(
+            image_path=str(page_path),
+            mask_path=str(mask_path),
+            output_path=str(patch_path)
+        )
+        
+        # Return patch URL and coordinates
+        patch_url = f"/api/patches/{request.document_id}/{request.page_number}/{patch_filename}"
+        
+        return InpaintResponse(
+            patch_url=patch_url,
+            patch_x=result['x'],
+            patch_y=result['y'],
+            patch_width=result['width'],
+            patch_height=result['height'],
+            processing_time=result['processing_time']
+        )
+        
+    except Exception as e:
+        logger.error(f"Inpainting failed: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+```
+
+**New Patch Serving Endpoint** (`backend/app/api/pages.py`):
+
+```python
+@router.get("/patches/{document_id}/{page_number}/{filename}")
+async def get_patch(document_id: str, page_number: int, filename: str):
+    """
+    Serve an inpainted patch image.
+    """
+    session_id = document_registry.get_session_id(document_id)
+    if not session_id:
+        raise HTTPException(status_code=404, detail="Document not found")
+    
+    session_path = session_manager.get_session_path(session_id)
+    patch_path = session_path / "patches" / filename
+    
+    if not patch_path.exists():
+        raise HTTPException(status_code=404, detail="Patch not found")
+    
+    return FileResponse(patch_path, media_type="image/png")
+```
+
+#### 1.4 Frontend Implementation
+
+**Updated State Management** (`frontend/src/components/CanvasEditor.tsx`):
+
+```typescript
+interface InpaintedPatch {
+  id: string;
+  url: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  timestamp: number;
+}
+
+const CanvasEditor = ({ page, ... }: CanvasEditorProps) => {
+  // Store original base image URL (never changes)
+  const [originalBaseImageUrl] = useState<string>(page.imageUrl);
+  
+  // Store array of inpainted patches
+  const [inpaintedPatches, setInpaintedPatches] = useState<InpaintedPatch[]>([]);
+  
+  // Load original base image
+  const [baseImage, setBaseImage] = useState<HTMLImageElement | null>(null);
+  
+  // Load patch images
+  const [patchImages, setPatchImages] = useState<Map<string, HTMLImageElement>>(new Map());
+  
+  // ... rest of state
+```
+
+**Updated Inpainting Handler**:
+
+```typescript
+const handleApplyErase = async () => {
+  if (strokes.length === 0) {
+    setErrorMessage('Please draw on the areas you want to erase first.');
+    return;
+  }
+
+  if (!baseImage) return;
+
+  setIsApplyingErase(true);
+
+  try {
+    // Generate mask from strokes (same as before)
+    const maskCanvas = document.createElement('canvas');
+    maskCanvas.width = baseImage.width;
+    maskCanvas.height = baseImage.height;
+    const ctx = maskCanvas.getContext('2d');
+    
+    // ... mask generation code ...
+    
+    const maskBase64 = maskCanvas.toDataURL('image/png').split(',')[1];
+    
+    // Extract document_id from original page URL
+    const urlParts = page.imageUrl.split('/');
+    const documentId = urlParts[3];
+    
+    // Call patch-based inpainting API
+    const response = await api.post('/inpaint', {
+      document_id: documentId,
+      page_number: page.pageNumber,
+      mask_data: maskBase64,
+    });
+    
+    // Response now contains patch data
+    const { patch_url, patch_x, patch_y, patch_width, patch_height, processing_time } = response.data;
+    
+    // Load the patch image
+    const patchImg = new window.Image();
+    const cacheBustUrl = `${patch_url}?t=${Date.now()}`;
+    patchImg.src = cacheBustUrl;
+    
+    await new Promise<void>((resolve, reject) => {
+      patchImg.onload = () => {
+        console.log('[CanvasEditor] Patch loaded:', patch_width, 'x', patch_height);
+        
+        // Add patch to array
+        const newPatch: InpaintedPatch = {
+          id: `patch-${Date.now()}`,
+          url: cacheBustUrl,
+          x: patch_x,
+          y: patch_y,
+          width: patch_width,
+          height: patch_height,
+          timestamp: Date.now()
+        };
+        
+        setInpaintedPatches(prev => [...prev, newPatch]);
+        
+        // Store patch image
+        setPatchImages(prev => new Map(prev).set(newPatch.id, patchImg));
+        
+        // Clear strokes
+        setStrokes([]);
+        
+        // Add to history
+        addHistoryEntry('inpaint', {
+          patch: newPatch,
+          snapshot: {
+            strokes: [],
+            textElements: textElements,
+            patches: [...inpaintedPatches, newPatch]
+          }
+        });
+        
+        resolve();
+      };
+      
+      patchImg.onerror = reject;
+    });
+    
+    console.log(`✓ Inpainting completed in ${processing_time.toFixed(2)}s`);
+    
+  } catch (error) {
+    console.error('Inpainting error:', error);
+    setErrorMessage('Inpainting failed. Please try again.');
+  } finally {
+    setIsApplyingErase(false);
+  }
+};
+```
+
+**Updated Canvas Rendering**:
+
+```typescript
+<Stage ...>
+  {/* Layer 1: Original Base Image (NEVER CHANGES) */}
+  <Layer name="baseImage" listening={false}>
+    {baseImage && (
+      <KonvaImage
+        image={baseImage}
+        x={0}
+        y={0}
+        width={baseImage.width}
+        height={baseImage.height}
+      />
+    )}
+  </Layer>
+
+  {/* Layer 2: Inpainted Patches (layered on top) */}
+  <Layer name="patches" listening={false}>
+    {inpaintedPatches.map((patch) => {
+      const patchImg = patchImages.get(patch.id);
+      if (!patchImg) return null;
+      
+      return (
+        <KonvaImage
+          key={patch.id}
+          image={patchImg}
+          x={patch.x}
+          y={patch.y}
+          width={patch.width}
+          height={patch.height}
+        />
+      );
+    })}
+  </Layer>
+
+  {/* Layer 3: Erase Mask Layer */}
+  <Layer name="eraseMask">
+    {/* ... existing stroke rendering ... */}
+  </Layer>
+
+  {/* Layer 4: Text Layer */}
+  <Layer name="text">
+    {/* ... existing text rendering ... */}
+  </Layer>
+</Stage>
+```
+
+**Updated Export Function**:
+
+```typescript
+const getFlattenedImage = useCallback(async (): Promise<string> => {
+  if (!baseImage) {
+    throw new Error('Base image not available');
+  }
+
+  // Create canvas
+  const canvas = document.createElement('canvas');
+  canvas.width = baseImage.width;
+  canvas.height = baseImage.height;
+  const ctx = canvas.getContext('2d');
+
+  if (!ctx) {
+    throw new Error('Failed to create canvas context');
+  }
+
+  // 1. Draw original base image
+  ctx.drawImage(baseImage, 0, 0);
+
+  // 2. Draw all inpainted patches on top
+  for (const patch of inpaintedPatches) {
+    const patchImg = patchImages.get(patch.id);
+    if (patchImg) {
+      ctx.drawImage(patchImg, patch.x, patch.y, patch.width, patch.height);
+    }
+  }
+
+  // 3. Draw text elements on top
+  textElements.forEach((textElement) => {
+    // ... existing text rendering code ...
+  });
+
+  // Convert to base64
+  const dataUrl = canvas.toDataURL('image/png');
+  const base64 = dataUrl.split(',')[1];
+
+  return base64;
+}, [baseImage, inpaintedPatches, patchImages, textElements]);
+```
+
+#### 1.5 Benefits
+
+1. **Zero Quality Loss**: Original 300 DPI image never modified
+2. **Efficient Processing**: Only process the minimal required region
+3. **Faster Performance**: Smaller crops = faster processing
+4. **Multiple Operations**: Can inpaint 10+ times without quality degradation
+5. **Smaller Network Transfer**: Only send patches, not full images
+
+---
+
+### Bug Fix 2: File Size Explosion ("108MB Export Bug")
+
+#### 2.1 Problem Analysis
+
+**Current Workflow**:
+1. User uploads 20KB scanned PDF (1-bit B&W with G4 CCITT compression)
+2. PyMuPDF converts to 32-bit RGBA PNG at 300 DPI (15-20MB per page)
+3. Export wraps these massive PNGs into PDF without recompression
+4. Result: 108MB PDF (5000x size increase)
+
+**Root Cause**: Inefficient colorspace conversion and lack of compression.
+
+#### 2.2 Solution Design: Smart Colorspace Detection + JPEG Compression
+
+**Architecture Overview**:
+
+```mermaid
+graph TD
+    A[Upload 20KB Scanned PDF<br>1-bit B&W] --> B[Detect Document Type]
+    B --> C{Is B&W/Grayscale?}
+    C -->|Yes| D[Convert to 8-bit Grayscale<br>4x smaller than RGBA]
+    C -->|No| E[Convert to RGB<br>Still better than RGBA]
+    D --> F[Save as PNG for editing]
+    E --> F
+    F --> G[User edits document]
+    G --> H[Export: Compile to PDF]
+    H --> I[Convert PNG to RGB/L]
+    I --> J[Compress to JPEG 85% quality]
+    J --> K[Insert into PDF]
+    K --> L[Result: 5-10MB PDF<br>10-20x reduction!]
+```
+
+#### 2.3 Backend Implementation
+
+**Updated PDF Processor** (`backend/app/services/pdf_processor.py`):
+
+```python
+import fitz  # PyMuPDF
+from PIL import Image
+import logging
+
+logger = logging.getLogger(__name__)
+
+class PDFProcessor:
+    
+    def detect_colorspace(self, page: fitz.Page) -> str:
+        """
+        Detect optimal colorspace for a PDF page.
+        
+        Args:
+            page: PyMuPDF page object
+            
+        Returns:
+            'gray' for B&W/grayscale, 'rgb' for color
+        """
+        # Get page pixmap at low resolution for analysis
+        pix = page.get_pixmap(dpi=72)
+        
+        # Check if page has color
+        if pix.n == 1:  # Already grayscale
+            return 'gray'
+        elif pix.n == 3:  # RGB
+            # Sample pixels to check if actually grayscale
+            img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
+            # Convert to numpy for analysis
+            import numpy as np
+            arr = np.array(img)
+            
+            # Check if R==G==B for all pixels (grayscale)
+            is_gray = np.all(arr[:,:,0] == arr[:,:,1]) and np.all(arr[:,:,1] == arr[:,:,2])
+            
+            return 'gray' if is_gray else 'rgb'
+        else:
+            return 'rgb'  # Default to RGB for other cases
+    
+    def convert_pdf_to_images(
+        self,
+        pdf_path: str,
+        output_dir: str,
+        dpi: int = 300
+    ) -> List[PageInfo]:
+        """
+        Convert PDF pages to PNG images with optimal colorspace.
+        
+        Args:
+            pdf_path: Path to input PDF
+            output_dir: Directory to save images
+            dpi: Resolution (default: 300)
+            
+        Returns:
+            List of PageInfo objects
+        """
+        pdf_path = Path(pdf_path)
+        output_dir = Path(output_dir)
+        output_dir.mkdir(parents=True, exist_ok=True)
+        
+        page_infos = []
+        
+        try:
+            doc = fitz.open(pdf_path)
+            logger.info(f"Converting PDF with {len(doc)} pages at {dpi} DPI")
+            
+            zoom = dpi / 72.0
+            matrix = fitz.Matrix(zoom, zoom)
+            
+            for page_num in range(len(doc)):
+                page = doc[page_num]
+                
+                # Detect optimal colorspace
+                colorspace = self.detect_colorspace(page)
+                logger.info(f"Page {page_num + 1}: Using {colorspace} colorspace")
+                
+                # Render with optimal colorspace
+                # Use 'gray' for B&W documents (8-bit = 4x smaller than RGBA)
+                # Use 'rgb' for color documents (24-bit = 25% smaller than RGBA)
+                pix = page.get_pixmap(matrix=matrix, colorspace=colorspace)
+                
+                # Log size reduction
+                original_size = pix.width * pix.height * 4  # RGBA size
+                actual_size = len(pix.samples)
+                reduction = (1 - actual_size / original_size) * 100
+                logger.info(f"Size reduction: {reduction:.1f}% ({original_size} -> {actual_size} bytes)")
+                
+                # Save as PNG
+                page_filename = f"page_{page_num + 1:03d}.png"
+                page_path = output_dir / page_filename
+                pix.save(page_path)
+                
+                page_info = PageInfo(
+                    page_number=page_num + 1,
+                    image_url=f"/api/pages/{{document_id}}/{page_num + 1}",
+                    thumbnail_url=f"/api/thumbnails/{{document_id}}/{page_num + 1}",
+                    width=pix.width,
+                    height=pix.height
+                )
+                page_infos.append(page_info)
+            
+            doc.close()
+            logger.info(f"Successfully converted {len(page_infos)} pages")
+            
+        except Exception as e:
+            logger.error(f"Error converting PDF: {e}", exc_info=True)
+            raise
+        
+        return page_infos
+    
+    def compile_images_to_pdf(
+        self,
+        image_paths: List[str],
+        output_path: str,
+        original_filename: str,
+        compress: bool = True
+    ) -> str:
+        """
+        Compile images to PDF with JPEG compression.
+        
+        Args:
+            image_paths: List of image paths
+            output_path: Output directory
+            original_filename: Original PDF name
+            compress: Whether to apply JPEG compression
+            
+        Returns:
+            Path to compiled PDF
+        """
+        output_path = Path(output_path)
+        output_path.mkdir(parents=True, exist_ok=True)
+        
+        output_filename = f"{original_filename}_edited.pdf"
+        pdf_path = output_path / output_filename
+        
+        try:
+            doc = fitz.open()
+            
+            logger.info(f"Compiling {len(image_paths)} images to PDF (compress={compress})")
+            
+            total_original_size = 0
+            total_compressed_size = 0
+            
+            for idx, image_path in enumerate(image_paths):
+                image_path = Path(image_path)
+                
+                if not image_path.exists():
+                    logger.warning(f"Image not found: {image_path}")
+                    continue
+                
+                # Open image with PIL
+                img = Image.open(image_path)
+                img_width, img_height = img.size
+                
+                total_original_size += image_path.stat().st_size
+                
+                if compress:
+                    # Convert to PDF-friendly format
+                    if img.mode == 'RGBA':
+                        # Create white background for RGBA
+                        background = Image.new('RGB', img.size, (255, 255, 255))
+                        background.paste(img, mask=img.split()[3])
+                        img = background
+                    elif img.mode == 'LA':
+                        # Convert LA to L (grayscale)
+                        img = img.convert('L')
+                    elif img.mode not in ('RGB', 'L'):
+                        # Convert other modes to RGB
+                        img = img.convert('RGB')
+                    
+                    # Compress to JPEG in memory
+                    import io
+                    jpeg_buffer = io.BytesIO()
+                    img.save(jpeg_buffer, format='JPEG', quality=85, optimize=True)
+                    jpeg_data = jpeg_buffer.getvalue()
+                    
+                    total_compressed_size += len(jpeg_data)
+                    
+                    # Create PDF page
+                    page_width = img_width * 72 / 300
+                    page_height = img_height * 72 / 300
+                    page = doc.new_page(width=page_width, height=page_height)
+                    
+                    # Insert compressed JPEG
+                    page.insert_image(
+                        fitz.Rect(0, 0, page_width, page_height),
+                        stream=jpeg_data
+                    )
+                    
+                    logger.debug(f"Page {idx + 1}: Compressed JPEG ({len(jpeg_data)} bytes)")
+                else:
+                    # Insert without compression (original behavior)
+                    page_width = img_width * 72 / 300
+                    page_height = img_height * 72 / 300
+                    page = doc.new_page(width=page_width, height=page_height)
+                    
+                    page.insert_image(
+                        fitz.Rect(0, 0, page_width, page_height),
+                        filename=str(image_path)
+                    )
+            
+            # Save PDF
+            doc.save(pdf_path)
+            doc.close()
+            
+            # Log compression statistics
+            if compress:
+                compression_ratio = (1 - total_compressed_size / total_original_size) * 100
+                logger.info(
+                    f"Compression: {total_original_size} -> {total_compressed_size} bytes "
+                    f"({compression_ratio:.1f}% reduction)"
+                )
+            
+            logger.info(f"Successfully compiled PDF: {pdf_path}")
+            
+            return str(pdf_path)
+            
+        except Exception as e:
+            logger.error(f"Error compiling PDF: {e}", exc_info=True)
+            raise
+```
+
+#### 2.4 Benefits
+
+1. **Massive Size Reduction**: 20KB → 5-10MB instead of 108MB (10-20x improvement)
+2. **Smart Detection**: Automatically uses optimal colorspace
+3. **Quality Preservation**: 85% JPEG quality maintains readability
+4. **Backward Compatible**: Works with existing export flow
+
+#### 2.5 Expected Results
+
+| Document Type | Original | Old Export | New Export | Improvement |
+|--------------|----------|------------|------------|-------------|
+| Scanned B&W PDF | 20 KB | 108 MB | 5-8 MB | 13-21x smaller |
+| Digital Color PDF | 500 KB | 45 MB | 8-12 MB | 3-5x smaller |
+| Mixed Content | 200 KB | 75 MB | 10-15 MB | 5-7x smaller |
+
+---
+
+## 1. PDF Canvas Rendering Fix
 ## 1. PDF Canvas Rendering Fix
 
 ### 1.1 Problem Analysis
@@ -138,7 +897,7 @@ const ExportOptionsModal: React.FC<ExportOptionsModalProps> = ({
             onClick={onExportNormal}
             disabled={isExporting}
           >
-            <div className="option-icon">📄</div>
+            <div className="option-icon">ðŸ“„</div>
             <div className="option-title">Download Normal</div>
             <div className="option-description">
               Original quality, larger file size
@@ -150,7 +909,7 @@ const ExportOptionsModal: React.FC<ExportOptionsModalProps> = ({
             onClick={onExportCompressed}
             disabled={isExporting}
           >
-            <div className="option-icon">🗜️</div>
+            <div className="option-icon">ðŸ—œï¸</div>
             <div className="option-title">Download Compressed</div>
             <div className="option-description">
               Reduced file size (~40-60% smaller), good quality

@@ -12,17 +12,17 @@
   left: 0;
   right: 0;
   bottom: 0;
-  background-color: rgba(0, 0, 0, 0.5);
+  background-color: rgba(61, 53, 46, 0.7);
   display: flex;
   align-items: center;
   justify-content: center;
   z-index: 9999;
-  backdrop-filter: blur(2px);
+  backdrop-filter: blur(4px);
 }
 
 .spinner {
-  border: 3px solid rgba(255, 255, 255, 0.3);
-  border-top-color: #3b82f6;
+  border: 3px solid rgba(139, 92, 66, 0.2);
+  border-top-color: #8B5C42;
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
 }
@@ -54,13 +54,15 @@
 .loading-message {
   margin: 0;
   font-size: 14px;
-  color: #666;
+  color: #5C4A3D;
   text-align: center;
+  font-weight: 500;
 }
 
 .loading-overlay .loading-message {
-  color: white;
+  color: #F5EFE7;
   font-size: 16px;
+  font-weight: 500;
 }
 
 /* Inline loading spinner for buttons */
