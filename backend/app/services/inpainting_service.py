@@ -43,6 +43,79 @@ class InpaintingService:
                 f"(model_path: {model_path}, exists: {Path(model_path).exists() if model_path else False})"
             )
 
+    def calculate_bounding_box(
+        self,
+        mask: np.ndarray,
+        padding: int = 20
+    ) -> Optional[Tuple[int, int, int, int]]:
+        """
+        Calculate bounding box of non-zero pixels in mask with padding.
+        
+        This method finds the minimal rectangular region that encompasses all
+        masked pixels (non-zero values), then adds padding around it. This is
+        used to crop the inpainting region to the smallest necessary area,
+        improving performance and quality.
+        
+        Args:
+            mask: Binary mask array (H, W) where non-zero values indicate
+                  the region to inpaint. Typically 0 = keep, 255 = inpaint.
+            padding: Number of pixels to add around the bounding box on all sides.
+                     Default is 20 pixels. Padding is clipped to image boundaries.
+            
+        Returns:
+            Tuple of (x_min, y_min, x_max, y_max) representing the bounding box
+            coordinates, or None if no non-zero pixels are found in the mask.
+            Coordinates are in image space where (0, 0) is top-left.
+        """
+        try:
+            # Ensure mask is 2D
+            if len(mask.shape) == 3:
+                # If mask has multiple channels, take the first channel
+                mask = mask[:, :, 0]
+            
+            # Find all non-zero pixels (masked regions)
+            rows = np.any(mask > 0, axis=1)
+            cols = np.any(mask > 0, axis=0)
+            
+            # Check if any mask pixels exist
+            if not np.any(rows) or not np.any(cols):
+                logger.warning("No mask pixels found in calculate_bounding_box")
+                return None
+            
+            # Get the indices of the first and last non-zero rows/columns
+            y_indices = np.where(rows)[0]
+            x_indices = np.where(cols)[0]
+            
+            y_min, y_max = y_indices[0], y_indices[-1]
+            x_min, x_max = x_indices[0], x_indices[-1]
+            
+            # Add padding and clip to image boundaries
+            height, width = mask.shape
+            x_min = max(0, x_min - padding)
+            y_min = max(0, y_min - padding)
+            x_max = min(width, x_max + padding + 1)  # +1 because max is exclusive in slicing
+            y_max = min(height, y_max + padding + 1)
+            
+            bbox = (x_min, y_min, x_max, y_max)
+            bbox_width = x_max - x_min
+            bbox_height = y_max - y_min
+            
+            logger.info(
+                f"Bounding box calculated: ({x_min}, {y_min}) to ({x_max}, {y_max}) "
+                f"[width: {bbox_width}px, height: {bbox_height}px, padding: {padding}px]"
+            )
+            logger.debug(
+                f"Mask shape: {mask.shape}, "
+                f"Non-zero pixels: {np.count_nonzero(mask)}, "
+                f"Bounding box area: {bbox_width * bbox_height}px"
+            )
+            
+            return bbox
+            
+        except Exception as e:
+            logger.error(f"Error calculating bounding box: {e}", exc_info=True)
+            raise
+
     def preprocess_image(
         self,
         image: np.ndarray,
@@ -217,6 +290,177 @@ class InpaintingService:
         except Exception as e:
             logger.error(f"Error during inpainting: {e}", exc_info=True)
             raise RuntimeError(f"Inpainting failed: {str(e)}")
+
+    def inpaint_patch(
+        self,
+        image_path: str,
+        mask_path: str,
+        output_path: str
+    ) -> dict:
+        """
+        Perform patch-based inpainting that preserves original image quality.
+        
+        This method implements a non-destructive inpainting workflow:
+        1. Loads the original high-res image and mask (NOT previously inpainted versions)
+        2. Calculates bounding box of the masked region
+        3. Crops only the masked region with padding from both image and mask
+        4. Resizes ONLY the crop to 512x512 for the LaMa model
+        5. Runs LaMa inference on the 512x512 crop
+        6. Resizes the 512x512 result back to original crop dimensions
+        7. Saves the patch and returns coordinates for frontend layering
+        
+        This approach prevents quality degradation from multiple inpainting operations
+        by never modifying the original base image.
+        
+        Args:
+            image_path: Path to the original high-resolution image (NOT previously inpainted)
+            mask_path: Path to the mask image (white=inpaint, black=keep)
+            output_path: Path to save the inpainted patch
+            
+        Returns:
+            dict: Contains:
+                - patch_path (str): Path to the saved patch image
+                - x (int): X coordinate of patch placement
+                - y (int): Y coordinate of patch placement
+                - width (int): Width of the patch in pixels
+                - height (int): Height of the patch in pixels
+                - processing_time (float): Total processing time in seconds
+                
+        Raises:
+            RuntimeError: If model is not loaded or inference fails
+            ValueError: If no mask pixels are found
+        """
+        if not self.model_loaded or self.session is None:
+            raise RuntimeError(
+                "Inpainting model not loaded. Cannot perform inference."
+            )
+        
+        start_time = time.time()
+        
+        try:
+            # Load original high-res image and mask
+            logger.info(f"Loading original image: {image_path}")
+            original_img = Image.open(image_path).convert('RGB')
+            original_array = np.array(original_img)
+            
+            logger.info(f"Loading mask: {mask_path}")
+            mask_img = Image.open(mask_path).convert('L')
+            mask_array = np.array(mask_img)
+            
+            logger.info(
+                f"Original image size: {original_img.size} (W x H), "
+                f"array shape: {original_array.shape}"
+            )
+            logger.info(f"Mask size: {mask_img.size}, array shape: {mask_array.shape}")
+            
+            # Calculate bounding box of the masked region
+            bbox = self.calculate_bounding_box(mask_array, padding=20)
+            
+            if bbox is None:
+                raise ValueError("No mask pixels found - cannot perform inpainting")
+            
+            x_min, y_min, x_max, y_max = bbox
+            crop_width = x_max - x_min
+            crop_height = y_max - y_min
+            
+            logger.info(
+                f"Bounding box: ({x_min}, {y_min}) to ({x_max}, {y_max}), "
+                f"crop size: {crop_width}x{crop_height}"
+            )
+            
+            # Crop the region from original image and mask
+            # PIL crop uses (left, upper, right, lower) format
+            cropped_img = original_img.crop((x_min, y_min, x_max, y_max))
+            cropped_mask = mask_img.crop((x_min, y_min, x_max, y_max))
+            
+            logger.info(f"Cropped image size: {cropped_img.size}")
+            
+            # Convert cropped images to numpy arrays
+            cropped_img_array = np.array(cropped_img)
+            cropped_mask_array = np.array(cropped_mask)
+            
+            # Resize ONLY the crop to 512x512 for LaMa model
+            model_size = 512
+            logger.info(f"Resizing crop to {model_size}x{model_size} for model inference")
+            
+            # Preprocess the cropped region for the model
+            img_input, mask_input = self.preprocess_image(
+                cropped_img_array,
+                cropped_mask_array,
+                target_size=(model_size, model_size)
+            )
+            
+            # Get input/output names from the model
+            input_names = [input.name for input in self.session.get_inputs()]
+            output_names = [output.name for output in self.session.get_outputs()]
+            
+            logger.info(f"Running LaMa inference on {model_size}x{model_size} crop")
+            
+            # Prepare inputs for the model
+            inputs = {
+                input_names[0]: img_input.astype(np.float32),
+                input_names[1]: mask_input.astype(np.float32)
+            }
+            
+            # Run inference on the 512x512 crop
+            inference_start = time.time()
+            outputs = self.session.run(output_names, inputs)
+            inference_time = time.time() - inference_start
+            
+            logger.info(f"Inference completed in {inference_time:.3f} seconds")
+            
+            # Get the output
+            output = outputs[0]
+            logger.debug(
+                f"Model output shape: {output.shape}, "
+                f"range: [{output.min():.3f}, {output.max():.3f}]"
+            )
+            
+            # Postprocess output and resize back to original crop dimensions
+            # This resizes the 512x512 result back to crop_width x crop_height
+            original_crop_size = (crop_width, crop_height)
+            inpainted_patch_array = self.postprocess_output(output, original_crop_size)
+            
+            logger.info(
+                f"Resized result back to original crop size: "
+                f"{crop_width}x{crop_height}"
+            )
+            
+            # Save the patch
+            output_path = Path(output_path)
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+            
+            inpainted_patch = Image.fromarray(inpainted_patch_array)
+            inpainted_patch.save(output_path, 'PNG')
+            
+            processing_time = time.time() - start_time
+            
+            logger.info(
+                f"✓ Patch-based inpainting completed in {processing_time:.3f}s "
+                f"(inference: {inference_time:.3f}s). "
+                f"Patch saved to: {output_path}"
+            )
+            
+            # Return patch information for frontend layering
+            result = {
+                'patch_path': str(output_path),
+                'x': int(x_min),
+                'y': int(y_min),
+                'width': int(crop_width),
+                'height': int(crop_height),
+                'processing_time': float(processing_time)
+            }
+            
+            logger.info(
+                f"Patch coordinates: x={result['x']}, y={result['y']}, "
+                f"size={result['width']}x{result['height']}"
+            )
+            
+            return result
+            
+        except Exception as e:
+            logger.error(f"Error during patch-based inpainting: {e}", exc_info=True)
+            raise RuntimeError(f"Patch-based inpainting failed: {str(e)}")
 
     def postprocess_output(
         self,

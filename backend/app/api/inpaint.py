@@ -66,31 +66,36 @@ print("=" * 60)
 )
 async def inpaint_page(request: InpaintRequest) -> InpaintResponse:
     """
-    Apply AI inpainting to remove content from a page.
+    Apply patch-based AI inpainting to remove content from a page.
     
-    Accepts a document ID, page number, and base64-encoded mask image.
-    The mask should be a binary image where white pixels indicate areas
-    to inpaint and black pixels indicate areas to preserve.
+    This endpoint implements a non-destructive inpainting workflow that preserves
+    the original image quality. Instead of modifying the full page image, it:
+    1. Crops only the masked region from the ORIGINAL page
+    2. Processes the crop through the AI model
+    3. Returns a patch with coordinates for frontend layering
+    
+    The original page image is never modified, preventing quality degradation
+    from multiple inpainting operations.
     
     Args:
         request: InpaintRequest with document_id, page_number, and mask_data
         
     Returns:
-        InpaintResponse: URL to inpainted image and processing time
+        InpaintResponse: Patch URL, coordinates, dimensions, and processing time
         
     Raises:
         HTTPException: 400 for invalid requests, 404 for missing documents,
                       500 for processing failures, 503 for service unavailable
     """
     print(f"\n{'='*60}")
-    print(f"INPAINT REQUEST RECEIVED")
+    print(f"PATCH-BASED INPAINT REQUEST RECEIVED")
     print(f"Document ID: {request.document_id}")
     print(f"Page Number: {request.page_number}")
     print(f"Mask Data Length: {len(request.mask_data)}")
     print(f"{'='*60}\n")
     
     logger.info(
-        f"Received inpaint request for document {request.document_id}, "
+        f"Received patch-based inpaint request for document {request.document_id}, "
         f"page {request.page_number}"
     )
     
@@ -134,20 +139,12 @@ async def inpaint_page(request: InpaintRequest) -> InpaintResponse:
                 detail="Invalid mask data. Please provide a valid base64-encoded image."
             )
         
-        # Load page image - use inpainted version if it exists, otherwise use original
-        inpainted_dir = session_path / "inpainted"
-        inpainted_filename = f"inpainted_{request.page_number:03d}.png"
-        inpainted_path = inpainted_dir / inpainted_filename
+        # ALWAYS use the original page from "pages" directory
+        # This is critical for non-destructive workflow
+        page_filename = f"page_{request.page_number:03d}.png"
+        page_path = session_path / "pages" / page_filename
         
-        # Check if an inpainted version already exists (from previous inpainting operations)
-        if inpainted_path.exists():
-            page_path = inpainted_path
-            logger.info(f"Using existing inpainted image as base: {page_path}")
-        else:
-            # Use original page if no inpainted version exists
-            page_filename = f"page_{request.page_number:03d}.png"
-            page_path = session_path / "pages" / page_filename
-            logger.info(f"Using original page as base: {page_path}")
+        logger.info(f"Using ORIGINAL page as base: {page_path}")
         
         if not page_path.exists():
             logger.warning(f"Page not found: {page_path}")
@@ -170,31 +167,41 @@ async def inpaint_page(request: InpaintRequest) -> InpaintResponse:
         
         logger.info(f"Saved mask to: {mask_path}")
         
-        # Ensure inpainted directory exists (may have been created earlier)
-        inpainted_dir.mkdir(exist_ok=True)
+        # Create patches directory in session path
+        patches_dir = session_path / "patches"
+        patches_dir.mkdir(exist_ok=True)
         
-        # Output path is already defined above (inpainted_path)
-        # This will overwrite the existing inpainted image if it exists
+        # Generate unique patch filename with timestamp
+        import time
+        timestamp = int(time.time() * 1000)  # milliseconds for uniqueness
+        patch_filename = f"patch_{request.page_number:03d}_{timestamp}.png"
+        patch_path = patches_dir / patch_filename
         
-        # Call InpaintingService.inpaint() with image and mask
-        logger.info("Starting inpainting process...")
-        processing_time = inpainting_service.inpaint(
+        logger.info(f"Patch will be saved to: {patch_path}")
+        
+        # Call InpaintingService.inpaint_patch() with original image and mask
+        logger.info("Starting patch-based inpainting process...")
+        result = inpainting_service.inpaint_patch(
             image_path=str(page_path),
             mask_path=str(mask_path),
-            output_path=str(inpainted_path)
+            output_path=str(patch_path)
         )
         
         logger.info(
-            f"Inpainting completed in {processing_time:.3f} seconds. "
-            f"Result saved to: {inpainted_path}"
+            f"Patch-based inpainting completed in {result['processing_time']:.3f} seconds. "
+            f"Patch saved to: {result['patch_path']}"
         )
         
-        # Return InpaintResponse with inpainted_image_url and processing_time
-        inpainted_url = f"/api/pages/{request.document_id}/{request.page_number}/inpainted"
+        # Return InpaintResponse with patch URL and coordinates
+        patch_url = f"/api/patches/{request.document_id}/{request.page_number}/{patch_filename}"
         
         return InpaintResponse(
-            inpainted_image_url=inpainted_url,
-            processing_time=processing_time
+            patch_url=patch_url,
+            patch_x=result['x'],
+            patch_y=result['y'],
+            patch_width=result['width'],
+            patch_height=result['height'],
+            processing_time=result['processing_time']
         )
         
     except HTTPException:

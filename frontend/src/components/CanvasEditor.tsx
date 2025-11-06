@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { Stage, Layer, Image as KonvaImage, Circle, Text, Transformer, Shape } from 'react-konva';
 import { Page, Stroke, TextElement } from '../types';
-import { ToolType, TextFormatting, InpaintingOperation } from '../types/editor';
+import { ToolType, TextFormatting, InpaintingOperation, InpaintedPatch } from '../types/editor';
 import { CANVAS_CONSTRAINTS, ERROR_MESSAGES } from '../utils/constants';
 import { throttle } from '../utils/performance';
 import { useHistory } from '../hooks/useHistory';
@@ -120,7 +120,9 @@ const CanvasEditor = ({
 
   // Inpainting state
   const [inpaintingHistory, setInpaintingHistory] = useState<InpaintingOperation[]>([]);
-  const [baseImageUrl, setBaseImageUrl] = useState<string>(page.imageUrl);
+  const [originalBaseImageUrl] = useState<string>(page.imageUrl); // Immutable - never changes
+  const [inpaintedPatches, setInpaintedPatches] = useState<InpaintedPatch[]>([]);
+  const [patchImages, setPatchImages] = useState<Map<string, HTMLImageElement>>(new Map());
 
   // Text tool state
   const [textElements, setTextElements] = useState<TextElement[]>([]);
@@ -205,10 +207,21 @@ const CanvasEditor = ({
 
     if (savedState) {
       // Restore saved state
-      setBaseImageUrl(savedState.imageUrl);
       setTextElements(savedState.textElements || []);
       setStrokes(savedState.strokes || []);
       setInpaintingHistory(savedState.inpaintingHistory || []);
+      setInpaintedPatches(savedState.inpaintedPatches || []);
+      
+      // Restore patch images if available
+      if (savedState.patchImages) {
+        const restoredPatchImages = new Map<string, HTMLImageElement>();
+        savedState.patchImages.forEach((patchData: any) => {
+          const img = new window.Image();
+          img.src = patchData.url;
+          restoredPatchImages.set(patchData.id, img);
+        });
+        setPatchImages(restoredPatchImages);
+      }
 
       // Restore history stack
       if (savedState.historyStack && savedState.historyStack.length > 0) {
@@ -242,8 +255,9 @@ const CanvasEditor = ({
 
       setStrokes(initialStrokes);
       setTextElements(initialTextElements);
-      setBaseImageUrl(page.imageUrl);
       setInpaintingHistory([]);
+      setInpaintedPatches([]);
+      setPatchImages(new Map());
 
       // Clear history and set initial state
       clearHistory();
@@ -272,18 +286,26 @@ const CanvasEditor = ({
     return () => {
       // Save current page state before unmounting or page change
       if (savePageState) {
+        // Convert patchImages Map to serializable format
+        const patchImagesArray = Array.from(patchImages.entries()).map(([id, img]) => ({
+          id,
+          url: img.src,
+        }));
+        
         savePageState(page.pageNumber, {
           pageNumber: page.pageNumber,
-          imageUrl: baseImageUrl,
+          imageUrl: originalBaseImageUrl, // Use original, not modified
           textElements: textElements,
           strokes: strokes,
           inpaintingHistory: inpaintingHistory,
+          inpaintedPatches: inpaintedPatches,
+          patchImages: patchImagesArray,
           historyStack: history,
           historyIndex: historyIndex,
         });
       }
     };
-  }, [page.pageNumber, baseImageUrl, textElements, strokes, inpaintingHistory, history, historyIndex, savePageState]);
+  }, [page.pageNumber, originalBaseImageUrl, textElements, strokes, inpaintingHistory, inpaintedPatches, patchImages, history, historyIndex, savePageState]);
 
   // Handle container resize
   useEffect(() => {
@@ -902,77 +924,82 @@ const CanvasEditor = ({
       const urlParts = page.imageUrl.split('/');
       const documentId = urlParts[3]; // Index 3 is always the document_id
 
-      // Call inpainting API
+      // Call patch-based inpainting API
       const response = await api.post('/inpaint', {
         document_id: documentId,
         page_number: page.pageNumber,
         mask_data: maskBase64,
       });
 
-      // Store inpainting operation in history
-      const operation: InpaintingOperation = {
-        id: `inpaint-${Date.now()}-${Math.random()}`,
-        timestamp: Date.now(),
-        originalImageUrl: baseImageUrl,
-        resultImageUrl: response.data.inpainted_image_url,
-        maskData: maskBase64,
-      };
+      // Response now contains patch data: { patch_url, patch_x, patch_y, patch_width, patch_height, processing_time }
+      const { patch_url, patch_x, patch_y, patch_width, patch_height, processing_time } = response.data;
 
-      setInpaintingHistory(prev => [...prev, operation]);
+      console.log('[CanvasEditor] Received patch:', { patch_url, patch_x, patch_y, patch_width, patch_height });
 
-      // Load the inpainted image with cache-busting timestamp
-      // This ensures the browser doesn't use a cached version of the image
-      const inpaintedImg = new window.Image();
-      const cacheBustUrl = `${response.data.inpainted_image_url}?t=${Date.now()}`;
+      // Load the patch image
+      const patchImg = new window.Image();
+      const cacheBustUrl = `${patch_url}?t=${Date.now()}`;
       
-      console.log('[CanvasEditor] Loading inpainted image:', cacheBustUrl);
-      inpaintedImg.src = cacheBustUrl;
+      console.log('[CanvasEditor] Loading patch image:', cacheBustUrl);
+      patchImg.crossOrigin = 'anonymous';
+      patchImg.src = cacheBustUrl;
 
       await new Promise<void>((resolve, reject) => {
-        inpaintedImg.onload = () => {
-          console.log('[CanvasEditor] Inpainted image loaded successfully:', inpaintedImg.width, 'x', inpaintedImg.height);
-          setPageImage(inpaintedImg);
-
-          // Update base image to the inpainted result (with cache-busting URL)
-          setBaseImageUrl(cacheBustUrl);
-
+        patchImg.onload = () => {
+          console.log('[CanvasEditor] Patch loaded successfully:', patch_width, 'x', patch_height);
+          
+          // Create new patch object
+          const newPatch: InpaintedPatch = {
+            id: `patch-${Date.now()}-${Math.random()}`,
+            url: cacheBustUrl,
+            x: patch_x,
+            y: patch_y,
+            width: patch_width,
+            height: patch_height,
+            timestamp: Date.now()
+          };
+          
+          // Add patch to patches array
+          const updatedPatches = [...inpaintedPatches, newPatch];
+          setInpaintedPatches(updatedPatches);
+          
+          // Store patch image in Map
+          setPatchImages(prev => {
+            const newMap = new Map(prev);
+            newMap.set(newPatch.id, patchImg);
+            return newMap;
+          });
+          
           // Clear strokes after successful inpainting but preserve text elements
           const newStrokes: Stroke[] = [];
           setStrokes(newStrokes);
 
-          // DO NOT clear history stack - only update the current state
-          // Add inpainting action to history
+          // Add inpainting action to history with patch data
           addHistoryEntry('erase', {
             type: 'inpaint',
-            operation: operation,
+            patch: newPatch,
             snapshot: {
               strokes: newStrokes,
               textElements: textElements,
+              patches: updatedPatches,
             },
           });
 
-          // Mark page as modified (use cache-busting URL)
-          if (onPageModified) {
-            onPageModified({
-              ...page,
-              imageUrl: cacheBustUrl,
-              isModified: true,
-            });
-          }
-
+          console.log(`✓ Inpainting completed in ${processing_time.toFixed(2)}s`);
+          
           resolve();
         };
         
-        inpaintedImg.onerror = (error) => {
-          // Comprehensive error logging for inpainted image load failures
-          console.error('[CanvasEditor] Inpainted image failed to load:', {
+        patchImg.onerror = (error) => {
+          // Comprehensive error logging for patch image load failures
+          console.error('[CanvasEditor] Patch image failed to load:', {
             url: cacheBustUrl,
-            originalUrl: response.data.inpainted_image_url,
+            originalUrl: patch_url,
             error: error,
             errorMessage: typeof error === 'string' ? error : (error as Event).type || 'Unknown error',
             pageNumber: page.pageNumber
           });
-          reject(new Error('Failed to load inpainted image'));
+          reject(new Error('Failed to load patch image'));
         };
       });
 
@@ -1011,10 +1038,18 @@ const CanvasEditor = ({
       throw new Error('Failed to create canvas context');
     }
 
-    // Draw the base image
+    // Layer 1: Draw the original base image first
     ctx.drawImage(pageImage, 0, 0);
 
-    // Draw text elements on top
+    // Layer 2: Draw all inpainted patches at their x,y positions
+    for (const patch of inpaintedPatches) {
+      const patchImg = patchImages.get(patch.id);
+      if (patchImg) {
+        ctx.drawImage(patchImg, patch.x, patch.y, patch.width, patch.height);
+      }
+    }
+
+    // Layer 3: Draw text elements on top
     textElements.forEach((textElement) => {
       if (!textElement.text) return; // Skip empty text
 
@@ -1059,7 +1094,7 @@ const CanvasEditor = ({
     const base64 = dataUrl.split(',')[1];
 
     return base64;
-  }, [pageImage, textElements]);
+  }, [pageImage, inpaintedPatches, patchImages, textElements]);
 
   // Expose the flattening function to parent component
   useEffect(() => {
@@ -1105,7 +1140,7 @@ const CanvasEditor = ({
           onClick={handleStageClick}
           style={{ cursor: currentTool === 'erase' ? 'none' : currentTool === 'text' ? 'text' : 'default' }}
         >
-          {/* Layer 1: Base Image Layer */}
+          {/* Layer 1: Base Image Layer (Original - Never Changes) */}
           <Layer name="baseImage" listening={false} ref={baseImageLayerRef}>
             {pageImage && (
               <KonvaImage
@@ -1118,7 +1153,26 @@ const CanvasEditor = ({
             )}
           </Layer>
 
-          {/* Layer 2: Erase Mask Layer */}
+          {/* Layer 2: Inpainted Patches Layer (NEW - Layered on top of original) */}
+          <Layer name="patches" listening={false}>
+            {inpaintedPatches.map((patch) => {
+              const patchImg = patchImages.get(patch.id);
+              if (!patchImg) return null;
+              
+              return (
+                <KonvaImage
+                  key={patch.id}
+                  image={patchImg}
+                  x={patch.x}
+                  y={patch.y}
+                  width={patch.width}
+                  height={patch.height}
+                />
+              );
+            })}
+          </Layer>
+
+          {/* Layer 3: Erase Mask Layer */}
           <Layer name="eraseMask">
             {/* Render completed strokes */}
             {checkerboardPattern && strokes.map((stroke) => (
@@ -1140,7 +1194,7 @@ const CanvasEditor = ({
             )}
           </Layer>
 
-          {/* Layer 3: Text Layer */}
+          {/* Layer 4: Text Layer */}
           <Layer name="text">
             {textElements.map((textElement) => (
               <Text
@@ -1207,7 +1261,7 @@ const CanvasEditor = ({
             )}
           </Layer>
 
-          {/* Layer 4: UI Layer */}
+          {/* Layer 5: UI Layer (Brush Cursor) */}
           <Layer name="ui" listening={false}>
             {/* Brush cursor */}
             {currentTool === 'erase' && cursorPos && (

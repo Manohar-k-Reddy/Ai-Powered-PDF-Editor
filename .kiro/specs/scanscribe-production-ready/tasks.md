@@ -2,11 +2,27 @@
 
 This implementation plan breaks down the production readiness work into discrete, actionable coding tasks. Each task builds incrementally on previous work and references specific requirements from the requirements document.
 
+## ⚠️ IMPORTANT: Current Codebase Analysis
+
+**CRITICAL ISSUES IN EXISTING CODE:**
+1. **Destructive Inpainting** (`backend/app/api/inpaint.py` lines 113-125): Currently REUSES previously inpainted images, causing quality loss. Tasks 1-9 FIX this.
+2. **Response Model Incomplete** (`backend/app/models/inpaint_response.py`): Missing patch coordinate fields. Task 3 adds them.
+3. **Frontend Uses Mutable Base** (`frontend/src/components/CanvasEditor.tsx`): `baseImageUrl` changes on each inpaint. Tasks 5-8 fix this.
+4. **No Colorspace Optimization** (`backend/app/services/pdf_processor.py`): Uses default RGB. Tasks 10-11 add detection.
+5. **No Compression** (`compile_images_to_pdf`): No compress parameter. Task 12 adds it (BREAKING CHANGE).
+
+**Phase 1 = FIXING BROKEN CODE, not adding new features!**
+
 ## Phase 1: Critical Bug Fixes (NEW - HIGH PRIORITY)
 
 ### Bug Fix 1: Non-Destructive Inpainting Workflow
 
-- [ ] 1. Implement Bounding Box Calculation
+- [x] 1. Implement Bounding Box Calculation
+
+
+
+
+
   - Add `calculate_bounding_box()` method to `backend/app/services/inpainting_service.py`
   - Implement numpy-based pixel detection to find mask boundaries
   - Add configurable padding parameter (default 20px)
@@ -14,49 +30,100 @@ This implementation plan breaks down the production readiness work into discrete
   - Add comprehensive logging for bounding box coordinates
   - _Requirements: 1.2_
 
-- [ ] 2. Implement Patch-Based Inpainting Service
+- [x] 2. Implement Patch-Based Inpainting Service
+
+
+
+
+
   - Create new `inpaint_patch()` method in `backend/app/services/inpainting_service.py`
-  - Load original high-res image and mask
+  - Load original high-res image and mask (NOT the previously inpainted version)
   - Calculate bounding box and crop both image and mask
   - Resize ONLY the crop to 512x512 for LaMa model
   - Run LaMa inference on 512x512 crop
   - Resize 512x512 result back to original crop dimensions
   - Save patch and return dict with patch_path, x, y, width, height, processing_time
+  - NOTE: This REPLACES the existing destructive workflow that reuses inpainted images
   - _Requirements: 1.1, 1.2, 1.3, 1.4_
+-
 
-- [ ] 3. Update Inpaint API Endpoint for Patches
-  - Modify `backend/app/api/inpaint.py` to use new `inpaint_patch()` method
+- [x] 3. Update Inpaint API Endpoint for Patches
+
+
+
+
+  - FIRST: Update `backend/app/models/inpaint_response.py` to add new fields:
+    - Add `patch_url: str` (or rename `inpainted_image_url` to `patch_url`)
+    - Add `patch_x: int`
+    - Add `patch_y: int`
+    - Add `patch_width: int`
+    - Add `patch_height: int`
+    - Keep `processing_time: float`
+  - THEN: Modify `backend/app/api/inpaint.py` to use new `inpaint_patch()` method
+  - REMOVE the destructive logic that reuses previous inpainted images (lines 113-125)
+  - ALWAYS use original page from `session_path / "pages" / page_filename`
   - Create `patches` directory in session path
   - Generate unique patch filenames with timestamp
-  - Update InpaintResponse model to include patch_x, patch_y, patch_width, patch_height
   - Return patch URL and coordinates instead of full image URL
   - _Requirements: 1.5_
 
-- [ ] 4. Create Patch Serving Endpoint
+-
+
+- [x] 4. Create Patch Serving Endpoint
+
+
   - Add new GET endpoint `/api/patches/{document_id}/{page_number}/{filename}` in `backend/app/api/pages.py`
   - Implement session validation and patch file serving
   - Add proper error handling for missing patches
   - Set appropriate cache headers for patch images
   - _Requirements: 1.5_
 
-- [ ] 5. Update Frontend State for Patch-Based Rendering
-  - Modify `frontend/src/components/CanvasEditor.tsx` state management
-  - Add `originalBaseImageUrl` state (immutable)
-  - Add `inpaintedPatches` array state with InpaintedPatch interface
-  - Add `patchImages` Map state to store loaded patch HTMLImageElements
-  - Remove `baseImageUrl` state (replaced by originalBaseImageUrl)
-  - _Requirements: 1.6, 1.8_
+- [x] 5. Update Frontend State for Patch-Based Rendering
 
-- [ ] 6. Update Inpainting Handler for Patches
+
+
+
+  - FIRST: Create InpaintedPatch interface in `frontend/src/types/editor.ts`:
+    ```typescript
+    export interface InpaintedPatch {
+      id: string;
+      url: string;
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      timestamp: number;
+    }
+    ```
+  - THEN: Modify `frontend/src/components/CanvasEditor.tsx` state management
+  - REPLACE `const [baseImageUrl, setBaseImageUrl]` with `const [originalBaseImageUrl] = useState<string>(page.imageUrl)` (immutable)
+  - ADD `const [inpaintedPatches, setInpaintedPatches] = useState<InpaintedPatch[]>([])` 
+  - ADD `const [patchImages, setPatchImages] = useState<Map<string, HTMLImageElement>>(new Map())`
+  - KEEP `inpaintingHistory` for backward compatibility but use `inpaintedPatches` for rendering
+  - _Requirements: 1.6, 1.8_
+-
+
+- [x] 6. Update Inpainting Handler for Patches
+
+
+
+
   - Modify `handleApplyErase()` in `frontend/src/components/CanvasEditor.tsx`
-  - Update API call to receive patch data (url, x, y, width, height)
-  - Load patch image and add to patchImages Map
+  - Update API call to expect new response format: `{ patch_url, patch_x, patch_y, patch_width, patch_height, processing_time }`
+  - REMOVE the code that updates `baseImageUrl` (lines ~950-960)
+  - REMOVE the code that calls `setPageImage(inpaintedImg)` with the full inpainted image
+  - INSTEAD: Load patch image and add to patchImages Map
   - Add new patch to inpaintedPatches array
   - Update history to include patches in snapshot
-  - DO NOT modify originalBaseImageUrl
+  - DO NOT modify originalBaseImageUrl (it should never change)
   - _Requirements: 1.5, 1.6_
+-
 
-- [ ] 7. Implement Layered Canvas Rendering
+- [x] 7. Implement Layered Canvas Rendering
+
+
+
+
   - Update Konva Stage in `frontend/src/components/CanvasEditor.tsx`
   - Layer 1: Render originalBaseImage (never changes)
   - Layer 2: NEW - Render all inpainted patches at their x,y coordinates
@@ -65,7 +132,11 @@ This implementation plan breaks down the production readiness work into discrete
   - Ensure proper z-index ordering
   - _Requirements: 1.6, 1.7_
 
-- [ ] 8. Update Export Function for Patches
+- [x] 8. Update Export Function for Patches
+
+
+
+
   - Modify `getFlattenedImage()` in `frontend/src/components/CanvasEditor.tsx`
   - Draw original base image first
   - Loop through inpaintedPatches and draw each at its x,y position
@@ -73,7 +144,13 @@ This implementation plan breaks down the production readiness work into discrete
   - Return flattened base64 image
   - _Requirements: 1.6, 1.7_
 
-- [ ]* 9. Test Non-Destructive Workflow
+- [x] 9. Test Non-Destructive Workflow
+
+
+
+
+
+
   - Test single inpainting operation maintains quality
   - Test multiple (5+) inpainting operations on same page
   - Verify no quality degradation after multiple operations
@@ -101,12 +178,13 @@ This implementation plan breaks down the production readiness work into discrete
 
 - [ ] 12. Implement JPEG Compression for Export
   - Modify `compile_images_to_pdf()` in `backend/app/services/pdf_processor.py`
-  - Add `compress` parameter (default True)
+  - Add `compress: bool = True` parameter to method signature (BREAKING CHANGE)
+  - Find and update all callers of this method (check backend/app/api/export.py)
   - Open each image with PIL and detect mode
   - Convert RGBA to RGB with white background
   - Convert LA to L (grayscale)
   - Compress to JPEG at 85% quality using io.BytesIO buffer
-  - Insert compressed JPEG stream into PyMuPDF page
+  - Insert compressed JPEG stream into PyMuPDF page using `page.insert_image(rect, stream=jpeg_data)`
   - _Requirements: 3.3, 3.4_
 
 - [ ] 13. Add Compression Statistics Logging
@@ -125,9 +203,12 @@ This implementation plan breaks down the production readiness work into discrete
   - Verify text readability after compression
   - _Requirements: 3.5, 3.6_
 
-## Phase 1: Canvas Rendering Fix (COMPLETED)
+## Phase 1: Canvas Rendering Fix (COMPLETED BEFORE SPEC CREATION)
 
 - [x] 15. Fix PDF Canvas Rendering Issue
+  - NOTE: This task was completed BEFORE this spec was created
+  - It addressed the immediate rendering issue but did NOT fix the quality degradation bug
+  - Tasks 1-14 (Phase 0) are NEW work to fix the underlying quality issues
   - Modify `frontend/src/components/CanvasEditor.tsx` to add explicit layer redraw after image load
   - Add cache-busting timestamp to image URLs to prevent stale cache issues
   - Implement comprehensive error logging for image load failures with URL and error details

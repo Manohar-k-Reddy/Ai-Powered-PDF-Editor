@@ -46,12 +46,24 @@ export interface InpaintingOperation {
   maskData: string;
 }
 
+export interface InpaintedPatch {
+  id: string;
+  url: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  timestamp: number;
+}
+
 export interface PageState {
   pageNumber: number;
   imageUrl: string;
   textElements: any[]; // Will use TextElement from document types
   strokes: any[]; // Will use Stroke from document types
   inpaintingHistory: InpaintingOperation[];
+  inpaintedPatches?: InpaintedPatch[]; // New: patch-based rendering
+  patchImages?: Array<{ id: string; url: string }>; // New: serializable patch images
   historyStack: HistoryEntry[];
   historyIndex: number;
 }

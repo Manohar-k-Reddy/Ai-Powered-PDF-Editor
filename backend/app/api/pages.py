@@ -202,3 +202,76 @@ async def get_inpainted_page(document_id: str, page_number: int) -> FileResponse
         media_type="image/png",
         filename=inpainted_filename
     )
+
+
+@router.get(
+    "/patches/{document_id}/{page_number}/{filename}",
+    response_class=FileResponse,
+    responses={
+        404: {"description": "Patch not found"}
+    }
+)
+async def get_patch(document_id: str, page_number: int, filename: str) -> FileResponse:
+    """
+    Serve an inpainted patch image.
+    
+    This endpoint serves individual patch images created by the patch-based
+    inpainting workflow. Patches are small regions that have been inpainted
+    and are layered on top of the original image in the frontend.
+    
+    Args:
+        document_id: UUID of the document
+        page_number: Page number (1-indexed)
+        filename: Patch filename (e.g., "patch_001_1234567890.png")
+        
+    Returns:
+        FileResponse: PNG patch image with appropriate cache headers
+        
+    Raises:
+        HTTPException: 404 if patch not found
+    """
+    logger.debug(f"Request for patch: document={document_id}, page={page_number}, file={filename}")
+    
+    # Get session ID from document registry
+    session_id = document_registry.get_session_id(document_id)
+    
+    if not session_id:
+        logger.warning(f"Document not found in registry: {document_id}")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Document {document_id} not found"
+        )
+    
+    # Get session path
+    session_path = session_manager.get_session_path(session_id)
+    
+    if not session_path.exists():
+        logger.warning(f"Session directory not found: {session_id}")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Session expired or not found"
+        )
+    
+    # Construct patch file path
+    patch_path = session_path / "patches" / filename
+    
+    if not patch_path.exists():
+        logger.warning(f"Patch file not found: {patch_path}")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Patch {filename} not found for document {document_id}"
+        )
+    
+    logger.debug(f"Serving patch: {patch_path}")
+    
+    # Return file with appropriate cache headers
+    # Patches are immutable (filename includes timestamp), so cache for 1 hour
+    return FileResponse(
+        path=str(patch_path),
+        media_type="image/png",
+        filename=filename,
+        headers={
+            "Cache-Control": "public, max-age=3600",
+            "ETag": f'"{filename}"'
+        }
+    )
