@@ -123,25 +123,34 @@ async def export_pdf(request: ExportRequest) -> FileResponse:
             except Exception as e:
                 logger.warning(f"Could not load metadata: {e}")
         
-        # Compile images to PDF
+        # Compile images to PDF with optional compression
+        # Use request.compress parameter (defaults to True for backward compatibility)
         pdf_path = pdf_processor.compile_images_to_pdf(
             image_paths=image_paths,
             output_path=str(export_dir),
-            original_filename=original_filename
+            original_filename=original_filename,
+            compress=request.compress
         )
         
         # Prepare filename for download
         pdf_filename = Path(pdf_path).name
         
-        logger.info(f"Export complete: {pdf_filename}")
+        # Get file size for Content-Length header
+        pdf_file_size = Path(pdf_path).stat().st_size
         
-        # Return PDF file with attachment header
+        logger.info(
+            f"Export complete: {pdf_filename} "
+            f"(size: {pdf_file_size:,} bytes, compressed: {request.compress})"
+        )
+        
+        # Return PDF file with attachment header and Content-Length
         return FileResponse(
             path=pdf_path,
             media_type="application/pdf",
             filename=pdf_filename,
             headers={
-                "Content-Disposition": f'attachment; filename="{pdf_filename}"'
+                "Content-Disposition": f'attachment; filename="{pdf_filename}"',
+                "Content-Length": str(pdf_file_size)
             }
         )
         

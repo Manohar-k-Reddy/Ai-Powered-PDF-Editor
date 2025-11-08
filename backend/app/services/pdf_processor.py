@@ -3,6 +3,7 @@ from pathlib import Path
 from typing import List
 import fitz  # PyMuPDF
 from PIL import Image
+import numpy as np
 
 from app.models.page_info import PageInfo
 
@@ -16,6 +17,54 @@ class PDFProcessor:
         """Initialize PDFProcessor."""
         logger.info("PDFProcessor initialized")
     
+    def detect_colorspace(self, page: fitz.Page) -> str:
+        """
+        Detect optimal colorspace for a PDF page.
+        
+        Analyzes the page at low resolution to determine if it's grayscale
+        or color by checking if R==G==B for all pixels.
+        
+        Args:
+            page: PyMuPDF page object
+            
+        Returns:
+            str: 'gray' for B&W/grayscale documents, 'rgb' for color documents
+        """
+        # Get page pixmap at low resolution (72 DPI) for fast analysis
+        pix = page.get_pixmap(dpi=72)
+        
+        # Check if page is already grayscale (single channel)
+        if pix.n == 1:
+            logger.debug(f"Page is already grayscale (n={pix.n})")
+            return 'gray'
+        
+        # For RGB or RGBA images, check if all channels are equal
+        if pix.n >= 3:
+            # Convert pixmap to PIL Image for easier analysis
+            img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
+            
+            # Convert to numpy array for efficient comparison
+            arr = np.array(img)
+            
+            # Check if R==G==B for all pixels (indicates grayscale)
+            # Compare red and green channels
+            r_equals_g = np.all(arr[:, :, 0] == arr[:, :, 1])
+            # Compare green and blue channels
+            g_equals_b = np.all(arr[:, :, 1] == arr[:, :, 2])
+            
+            is_grayscale = r_equals_g and g_equals_b
+            
+            if is_grayscale:
+                logger.debug("Page detected as grayscale (R==G==B)")
+                return 'gray'
+            else:
+                logger.debug("Page detected as color (R!=G!=B)")
+                return 'rgb'
+        
+        # Default to RGB for other cases
+        logger.debug(f"Page defaulting to RGB (n={pix.n})")
+        return 'rgb'
+    
     def convert_pdf_to_images(
         self,
         pdf_path: str,
@@ -23,7 +72,10 @@ class PDFProcessor:
         dpi: int = 300
     ) -> List[PageInfo]:
         """
-        Convert PDF pages to PNG images at specified DPI.
+        Convert PDF pages to PNG images at specified DPI with optimal colorspace.
+        
+        Detects whether each page is grayscale or color and uses the appropriate
+        colorspace to minimize memory usage and file size.
         
         Args:
             pdf_path: Path to the input PDF file
@@ -56,8 +108,25 @@ class PDFProcessor:
             for page_num in range(len(doc)):
                 page = doc[page_num]
                 
-                # Render page to pixmap at specified DPI
-                pix = page.get_pixmap(matrix=matrix)
+                # Detect optimal colorspace for this page
+                colorspace = self.detect_colorspace(page)
+                logger.info(f"Page {page_num + 1}: Using '{colorspace}' colorspace")
+                
+                # Render page to pixmap at specified DPI with detected colorspace
+                # Using 'gray' for B&W documents (8-bit = 4x smaller than RGBA)
+                # Using 'rgb' for color documents (24-bit = 25% smaller than RGBA)
+                pix = page.get_pixmap(matrix=matrix, colorspace=colorspace)
+                
+                # Calculate size reduction compared to RGBA
+                # RGBA would be: width * height * 4 bytes
+                rgba_size = pix.width * pix.height * 4
+                actual_size = len(pix.samples)
+                size_reduction = (1 - actual_size / rgba_size) * 100
+                
+                logger.info(
+                    f"Page {page_num + 1} size reduction: {size_reduction:.1f}% "
+                    f"(RGBA: {rgba_size:,} bytes -> {colorspace.upper()}: {actual_size:,} bytes)"
+                )
                 
                 # Save as PNG
                 page_filename = f"page_{page_num + 1:03d}.png"
@@ -75,7 +144,8 @@ class PDFProcessor:
                 page_infos.append(page_info)
                 
                 logger.debug(
-                    f"Converted page {page_num + 1}: {pix.width}x{pix.height}px"
+                    f"Converted page {page_num + 1}: {pix.width}x{pix.height}px "
+                    f"using {colorspace} colorspace"
                 )
             
             doc.close()
@@ -139,19 +209,23 @@ class PDFProcessor:
         self,
         image_paths: List[str],
         output_path: str,
-        original_filename: str
+        original_filename: str,
+        compress: bool = True
     ) -> str:
         """
-        Compile edited images back into PDF.
+        Compile edited images back into PDF with optional JPEG compression.
         
         Args:
             image_paths: List of paths to PNG images (in page order)
             output_path: Directory to save the output PDF
             original_filename: Original PDF filename (without extension)
+            compress: Whether to apply JPEG compression (default: True)
             
         Returns:
             str: Path to the compiled PDF file
         """
+        import io
+        
         output_path = Path(output_path)
         output_path.mkdir(parents=True, exist_ok=True)
         
@@ -163,7 +237,12 @@ class PDFProcessor:
             # Create new PDF document
             doc = fitz.open()
             
-            logger.info(f"Compiling {len(image_paths)} images to PDF")
+            logger.info(f"Compiling {len(image_paths)} images to PDF (compress={compress})")
+            
+            # Initialize compression statistics tracking
+            total_original_size = 0
+            total_compressed_size = 0
+            page_statistics = []  # Track per-page compression stats
             
             for idx, image_path in enumerate(image_paths):
                 image_path = Path(image_path)
@@ -172,9 +251,13 @@ class PDFProcessor:
                     logger.warning(f"Image not found: {image_path}")
                     continue
                 
-                # Open image to get dimensions
+                # Open image with PIL
                 img = Image.open(image_path)
                 img_width, img_height = img.size
+                
+                # Track original image size
+                original_size = image_path.stat().st_size
+                total_original_size += original_size
                 
                 # Create a new page with the same dimensions as the image
                 # PyMuPDF uses points (1/72 inch), convert from pixels at 300 DPI
@@ -183,17 +266,146 @@ class PDFProcessor:
                 
                 page = doc.new_page(width=page_width, height=page_height)
                 
-                # Insert image to fill the entire page
-                page.insert_image(
-                    fitz.Rect(0, 0, page_width, page_height),
-                    filename=str(image_path)
-                )
-                
-                logger.debug(f"Added page {idx + 1}: {image_path.name}")
+                if compress:
+                    # Convert image to PDF-friendly format
+                    if img.mode == 'RGBA':
+                        # Create white background for RGBA images
+                        background = Image.new('RGB', img.size, (255, 255, 255))
+                        background.paste(img, mask=img.split()[3])  # Use alpha channel as mask
+                        img = background
+                        logger.debug(f"Page {idx + 1}: Converted RGBA to RGB with white background")
+                    elif img.mode == 'LA':
+                        # Convert LA (grayscale with alpha) to L (grayscale)
+                        img = img.convert('L')
+                        logger.debug(f"Page {idx + 1}: Converted LA to L (grayscale)")
+                    elif img.mode not in ('RGB', 'L'):
+                        # Convert other modes to RGB
+                        img = img.convert('RGB')
+                        logger.debug(f"Page {idx + 1}: Converted {img.mode} to RGB")
+                    
+                    # Compress to JPEG in memory at 85% quality
+                    jpeg_buffer = io.BytesIO()
+                    img.save(jpeg_buffer, format='JPEG', quality=85, optimize=True)
+                    jpeg_data = jpeg_buffer.getvalue()
+                    
+                    # Track compressed size
+                    compressed_size = len(jpeg_data)
+                    total_compressed_size += compressed_size
+                    
+                    # Calculate per-page compression ratio
+                    page_compression_ratio = (1 - compressed_size / original_size) * 100 if original_size > 0 else 0
+                    
+                    # Store page statistics for monitoring
+                    page_statistics.append({
+                        'page_number': idx + 1,
+                        'original_size': original_size,
+                        'compressed_size': compressed_size,
+                        'compression_ratio': page_compression_ratio,
+                        'dimensions': f"{img_width}x{img_height}",
+                        'mode': img.mode
+                    })
+                    
+                    # Insert compressed JPEG stream into PDF page
+                    page.insert_image(
+                        fitz.Rect(0, 0, page_width, page_height),
+                        stream=jpeg_data
+                    )
+                    
+                    logger.info(
+                        f"Page {idx + 1}: Compressed JPEG - "
+                        f"Original: {original_size:,} bytes, "
+                        f"Compressed: {compressed_size:,} bytes, "
+                        f"Ratio: {page_compression_ratio:.1f}% reduction"
+                    )
+                else:
+                    # Insert without compression (original behavior)
+                    page.insert_image(
+                        fitz.Rect(0, 0, page_width, page_height),
+                        filename=str(image_path)
+                    )
+                    
+                    # Track uncompressed statistics
+                    page_statistics.append({
+                        'page_number': idx + 1,
+                        'original_size': original_size,
+                        'compressed_size': original_size,
+                        'compression_ratio': 0,
+                        'dimensions': f"{img_width}x{img_height}",
+                        'mode': img.mode
+                    })
+                    
+                    logger.debug(f"Added page {idx + 1}: {image_path.name} (uncompressed)")
             
             # Save PDF
             doc.save(pdf_path)
             doc.close()
+            
+            # Get final PDF file size
+            final_pdf_size = pdf_path.stat().st_size
+            
+            # Log comprehensive compression statistics
+            if compress and total_original_size > 0:
+                # Calculate overall compression ratio
+                overall_compression_ratio = (1 - total_compressed_size / total_original_size) * 100
+                
+                # Calculate average compression ratio across pages
+                avg_compression_ratio = sum(p['compression_ratio'] for p in page_statistics) / len(page_statistics) if page_statistics else 0
+                
+                # Log summary statistics
+                logger.info(
+                    f"=== Compression Statistics Summary ==="
+                )
+                logger.info(
+                    f"Total pages processed: {len(page_statistics)}"
+                )
+                logger.info(
+                    f"Total original size: {total_original_size:,} bytes ({total_original_size / 1024 / 1024:.2f} MB)"
+                )
+                logger.info(
+                    f"Total compressed size: {total_compressed_size:,} bytes ({total_compressed_size / 1024 / 1024:.2f} MB)"
+                )
+                logger.info(
+                    f"Final PDF size: {final_pdf_size:,} bytes ({final_pdf_size / 1024 / 1024:.2f} MB)"
+                )
+                logger.info(
+                    f"Overall compression ratio: {overall_compression_ratio:.1f}% reduction"
+                )
+                logger.info(
+                    f"Average per-page compression: {avg_compression_ratio:.1f}% reduction"
+                )
+                logger.info(
+                    f"Size reduction: {total_original_size - total_compressed_size:,} bytes saved"
+                )
+                
+                # Log per-page statistics for monitoring trends
+                logger.info("Per-page compression details:")
+                for stat in page_statistics:
+                    logger.info(
+                        f"  Page {stat['page_number']}: "
+                        f"{stat['original_size']:,} -> {stat['compressed_size']:,} bytes "
+                        f"({stat['compression_ratio']:.1f}% reduction) "
+                        f"[{stat['dimensions']}, {stat['mode']}]"
+                    )
+                
+                # Log metrics for monitoring file size trends
+                logger.info(
+                    f"METRICS: pdf_compilation_original_size={total_original_size} "
+                    f"pdf_compilation_compressed_size={total_compressed_size} "
+                    f"pdf_compilation_final_size={final_pdf_size} "
+                    f"pdf_compilation_ratio={overall_compression_ratio:.2f} "
+                    f"pdf_compilation_pages={len(page_statistics)}"
+                )
+            else:
+                # Log statistics for uncompressed export
+                logger.info(
+                    f"PDF compiled without compression: {len(page_statistics)} pages, "
+                    f"Final size: {final_pdf_size:,} bytes ({final_pdf_size / 1024 / 1024:.2f} MB)"
+                )
+                logger.info(
+                    f"METRICS: pdf_compilation_final_size={final_pdf_size} "
+                    f"pdf_compilation_pages={len(page_statistics)} "
+                    f"pdf_compilation_compressed=false"
+                )
             
             logger.info(f"Successfully compiled PDF: {pdf_path}")
             

@@ -1,27 +1,42 @@
 import asyncio
 import logging
+import os
 from contextlib import asynccontextmanager
 from datetime import datetime
+from typing import Optional
 
+import psutil
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.exceptions import HTTPException
 
 from app.services.session_manager import SessionManager
+from app.services.service_registry import get_inpainting_service
 from app.api.upload import router as upload_router
 from app.api.pages import router as pages_router
 from app.api.inpaint import router as inpaint_router
 from app.api.export import router as export_router
 from app.api.session import router as session_router
+from app.api.metrics import router as metrics_router
 from app.models.error_response import ErrorResponse
+from app.utils.logging_config import setup_logging, get_logger
+from app.middleware.tracing import request_tracing_middleware
 
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+# Configure structured logging
+# Enable JSON formatting and sampling in production
+environment = os.getenv("ENVIRONMENT", "development")
+enable_sampling = environment == "production"
+sample_rate = 0.1  # 10% sampling in production
+
+setup_logging(
+    log_level=os.getenv("LOG_LEVEL", "INFO"),
+    enable_sampling=enable_sampling,
+    sample_rate=sample_rate,
+    use_json=True
 )
-logger = logging.getLogger(__name__)
+
+logger = get_logger(__name__)
 
 # Global session manager instance
 session_manager = SessionManager()
@@ -114,6 +129,9 @@ async def general_exception_handler(request: Request, exc: Exception):
     )
 
 
+# Request tracing middleware (must be added before CORS)
+app.middleware("http")(request_tracing_middleware)
+
 # CORS configuration for local development
 app.add_middleware(
     CORSMiddleware,
@@ -129,6 +147,7 @@ app.include_router(pages_router)
 app.include_router(inpaint_router)
 app.include_router(export_router)
 app.include_router(session_router)
+app.include_router(metrics_router)
 
 @app.get("/")
 async def root():
@@ -136,4 +155,102 @@ async def root():
 
 @app.get("/health")
 async def health_check():
-    return {"status": "healthy"}
+    """
+    Basic health check endpoint.
+    
+    Returns a simple health status with timestamp.
+    Used by container orchestration for liveness probes.
+    """
+    return {
+        "status": "healthy",
+        "timestamp": datetime.now().isoformat()
+    }
+
+@app.get("/ready")
+async def readiness_check():
+    """
+    Comprehensive readiness check endpoint.
+    
+    Checks if the service is ready to handle requests by verifying:
+    - Inpainting model is loaded
+    - Memory usage is acceptable (<90%)
+    - Disk usage is acceptable (<90%)
+    
+    Returns:
+        200 OK if ready with detailed status
+        503 Service Unavailable if not ready
+    """
+    checks = {
+        "timestamp": datetime.now().isoformat(),
+        "ready": True,
+        "checks": {}
+    }
+    
+    # Check if inpainting model is loaded
+    inpainting_service = get_inpainting_service()
+    model_loaded = False
+    if inpainting_service is not None:
+        model_loaded = getattr(inpainting_service, 'model_loaded', False)
+    
+    checks["checks"]["inpainting_model"] = {
+        "status": "ok" if model_loaded else "unavailable",
+        "loaded": model_loaded
+    }
+    
+    if not model_loaded:
+        checks["ready"] = False
+        logger.warning("Readiness check failed: Inpainting model not loaded")
+    
+    # Check memory usage
+    try:
+        memory = psutil.virtual_memory()
+        memory_percent = memory.percent
+        memory_status = "ok" if memory_percent < 90 else "warning"
+        
+        checks["checks"]["memory"] = {
+            "status": memory_status,
+            "percent_used": round(memory_percent, 2),
+            "available_mb": round(memory.available / (1024 * 1024), 2),
+            "total_mb": round(memory.total / (1024 * 1024), 2)
+        }
+        
+        if memory_percent >= 90:
+            logger.warning(f"High memory usage: {memory_percent:.2f}%")
+            checks["ready"] = False
+    except Exception as e:
+        logger.error(f"Failed to check memory usage: {e}")
+        checks["checks"]["memory"] = {
+            "status": "error",
+            "error": str(e)
+        }
+        checks["ready"] = False
+    
+    # Check disk usage
+    try:
+        disk = psutil.disk_usage('/')
+        disk_percent = disk.percent
+        disk_status = "ok" if disk_percent < 90 else "warning"
+        
+        checks["checks"]["disk"] = {
+            "status": disk_status,
+            "percent_used": round(disk_percent, 2),
+            "free_gb": round(disk.free / (1024 * 1024 * 1024), 2),
+            "total_gb": round(disk.total / (1024 * 1024 * 1024), 2)
+        }
+        
+        if disk_percent >= 90:
+            logger.warning(f"High disk usage: {disk_percent:.2f}%")
+            checks["ready"] = False
+    except Exception as e:
+        logger.error(f"Failed to check disk usage: {e}")
+        checks["checks"]["disk"] = {
+            "status": "error",
+            "error": str(e)
+        }
+        checks["ready"] = False
+    
+    # Return appropriate status code
+    if checks["ready"]:
+        return JSONResponse(status_code=status.HTTP_200_OK, content=checks)
+    else:
+        return JSONResponse(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, content=checks)

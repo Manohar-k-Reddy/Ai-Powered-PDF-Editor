@@ -11,6 +11,7 @@ from app.models.error_response import ErrorResponse
 from app.services.session_manager import SessionManager
 from app.services.document_registry import DocumentRegistry
 from app.services.inpainting_service import InpaintingService
+from app.services.service_registry import set_inpainting_service
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +50,10 @@ except Exception as e:
     import traceback
     traceback.print_exc()
     inpainting_service = None
+
+# Register inpainting service in the service registry for health checks
+set_inpainting_service(inpainting_service)
+print("✓ Inpainting service registered in service registry")
 
 print("=" * 60)
 
