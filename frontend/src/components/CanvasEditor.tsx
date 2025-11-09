@@ -651,6 +651,29 @@ const CanvasEditor = ({
     }
   };
 
+  // Touch event handlers for mobile support
+  const handleTouchStart = (e: any) => {
+    // Prevent default to avoid scrolling while drawing
+    if (currentTool === 'erase') {
+      e.evt.preventDefault();
+    }
+    handleMouseDown(e);
+  };
+
+  const handleTouchMove = (e: any) => {
+    if (currentTool === 'erase') {
+      e.evt.preventDefault();
+    }
+    handleMouseMove();
+  };
+
+  const handleTouchEnd = (e: any) => {
+    if (currentTool === 'erase') {
+      e.evt.preventDefault();
+    }
+    handleMouseUp();
+  };
+
   // Text element handlers
   const handleTextClick = (textId: string) => {
     if (currentTool === 'text') {
@@ -1138,6 +1161,9 @@ const CanvasEditor = ({
           onMouseUp={handleMouseUp}
           onMouseLeave={handleMouseLeave}
           onClick={handleStageClick}
+          onTouchStart={handleTouchStart}
+          onTouchMove={handleTouchMove}
+          onTouchEnd={handleTouchEnd}
           style={{ cursor: currentTool === 'erase' ? 'none' : currentTool === 'text' ? 'text' : 'default' }}
         >
           {/* Layer 1: Base Image Layer (Original - Never Changes) */}

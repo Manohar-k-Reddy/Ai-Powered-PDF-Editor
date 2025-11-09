@@ -1,0 +1,268 @@
+/* Modal Overlay */
+.export-modal-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background-color: rgba(61, 53, 46, 0.7);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 9999;
+  backdrop-filter: blur(4px);
+  animation: fadeIn 0.2s ease-out;
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* Modal Content */
+.export-modal-content {
+  background-color: var(--bg-canvas);
+  border-radius: 12px;
+  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
+  max-width: 500px;
+  width: 90%;
+  padding: 0;
+  animation: slideUp 0.3s ease-out;
+  border: 2px solid var(--border-color);
+}
+
+@keyframes slideUp {
+  from {
+    transform: translateY(20px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+/* Modal Header */
+.export-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 24px 24px 16px 24px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.export-modal-header h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.export-modal-close {
+  background: none;
+  border: none;
+  font-size: 32px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-secondary);
+  transition: color var(--transition-fast);
+  border-radius: var(--radius-md);
+}
+
+.export-modal-close:hover:not(:disabled) {
+  color: var(--text-primary);
+  background-color: var(--bg-accent);
+}
+
+.export-modal-close:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Modal Description */
+.export-modal-description {
+  padding: 16px 24px;
+  margin: 0;
+  font-size: 14px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+/* Export Options Container */
+.export-options {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0 24px 24px 24px;
+}
+
+/* Export Option Button */
+.export-option-btn {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 20px;
+  background-color: var(--bg-sidebar);
+  border: 2px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  cursor: pointer;
+  transition: all var(--transition-fast);
+  text-align: left;
+  width: 100%;
+}
+
+.export-option-btn:hover:not(:disabled) {
+  background-color: var(--bg-accent);
+  border-color: var(--brand-primary);
+  transform: translateY(-2px);
+  box-shadow: 0 4px 12px rgba(140, 106, 82, 0.15);
+}
+
+.export-option-btn:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+.export-option-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* Export Option Icon */
+.export-option-icon {
+  flex-shrink: 0;
+  width: 48px;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--bg-canvas);
+  border-radius: var(--radius-md);
+  color: var(--brand-primary);
+  transition: all var(--transition-fast);
+}
+
+.export-option-btn:hover:not(:disabled) .export-option-icon {
+  background-color: var(--brand-primary);
+  color: var(--bg-canvas);
+}
+
+.export-option-btn.normal .export-option-icon svg {
+  stroke-width: 2;
+}
+
+.export-option-btn.compressed .export-option-icon svg {
+  stroke-width: 2;
+}
+
+/* Export Option Content */
+.export-option-content {
+  flex: 1;
+}
+
+.export-option-content h3 {
+  margin: 0 0 4px 0;
+  font-family: var(--font-body);
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.export-option-content p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+/* Loading State */
+.export-modal-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 16px 24px;
+  border-top: 1px solid var(--border-color);
+  background-color: var(--bg-sidebar);
+  border-radius: 0 0 12px 12px;
+}
+
+.export-spinner {
+  width: 20px;
+  height: 20px;
+  border: 2px solid var(--brand-secondary);
+  border-top-color: var(--brand-primary);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.export-modal-loading p {
+  margin: 0;
+  font-size: 14px;
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+/* Responsive Design */
+@media (max-width: 768px) {
+  .export-modal-content {
+    width: 95%;
+    max-width: none;
+  }
+
+  .export-modal-header {
+    padding: 20px 20px 12px 20px;
+  }
+
+  .export-modal-header h2 {
+    font-size: 20px;
+  }
+
+  .export-modal-description {
+    padding: 12px 20px;
+    font-size: 13px;
+  }
+
+  .export-options {
+    padding: 0 20px 20px 20px;
+  }
+
+  .export-option-btn {
+    padding: 16px;
+    gap: 12px;
+  }
+
+  .export-option-icon {
+    width: 40px;
+    height: 40px;
+  }
+
+  .export-option-icon svg {
+    width: 24px;
+    height: 24px;
+  }
+
+  .export-option-content h3 {
+    font-size: 15px;
+  }
+
+  .export-option-content p {
+    font-size: 12px;
+  }
+}

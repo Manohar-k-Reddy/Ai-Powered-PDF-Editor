@@ -33,6 +33,7 @@ export interface ExportPageData {
 export interface ExportRequest {
   document_id: string;
   pages: ExportPageData[];
+  compress?: boolean;
 }
 
 export interface SessionDeleteResponse {

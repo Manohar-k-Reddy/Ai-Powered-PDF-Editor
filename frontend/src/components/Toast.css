@@ -98,11 +98,67 @@
 }
 
 /* Responsive design */
-@media (max-width: 768px) {
+@media (max-width: 767px) {
   .toast {
-    left: 16px;
-    right: 16px;
+    left: 12px;
+    right: 12px;
+    bottom: 80px; /* Above mobile toolbar */
     min-width: auto;
     max-width: none;
+    padding: 14px 16px;
+    font-size: 0.875rem;
   }
+
+  .toast-icon svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  .toast-dismiss {
+    min-width: 44px;
+    min-height: 44px;
+    font-size: 20px;
+  }
+
+  /* Adjust stacking for mobile */
+  .toast:nth-child(2) {
+    bottom: calc(80px + 70px);
+  }
+
+  .toast:nth-child(3) {
+    bottom: calc(80px + 140px);
+  }
+
+  @keyframes slideIn {
+    from {
+      transform: translateY(100px);
+      opacity: 0;
+    }
+    to {
+      transform: translateY(0);
+      opacity: 1;
+    }
+  }
+}
+
+@media (min-width: 768px) and (max-width: 1023px) {
+  .toast {
+    right: 20px;
+    bottom: 20px;
+    min-width: 280px;
+    max-width: 400px;
+  }
+}
+
+/* Accessibility improvements */
+@media (prefers-reduced-motion: reduce) {
+  .toast {
+    animation: none;
+  }
+}
+
+/* Touch-friendly dismiss button */
+.toast-dismiss {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: rgba(255, 255, 255, 0.2);
 }

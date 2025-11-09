@@ -1,0 +1,36 @@
+.page-indicator {
+  position: fixed;
+  top: 1rem;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(0, 0, 0, 0.75);
+  color: white;
+  padding: 0.5rem 1rem;
+  border-radius: 20px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  z-index: 25;
+  backdrop-filter: blur(10px);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+  pointer-events: none;
+}
+
+.page-indicator-text {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+/* Hide on desktop (thumbnails show page info) */
+@media (min-width: 768px) {
+  .page-indicator {
+    display: none;
+  }
+}
+
+/* Accessibility */
+@media (prefers-reduced-motion: reduce) {
+  .page-indicator {
+    transition: none;
+  }
+}

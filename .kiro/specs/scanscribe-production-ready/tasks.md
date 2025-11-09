@@ -2,20 +2,31 @@
 
 This implementation plan breaks down the production readiness work into discrete, actionable coding tasks. Each task builds incrementally on previous work and references specific requirements from the requirements document.
 
-## ⚠️ IMPORTANT: Current Codebase Analysis
+## ✅ COMPLETED WORK
 
-**CRITICAL ISSUES IN EXISTING CODE:**
-1. **Destructive Inpainting** (`backend/app/api/inpaint.py` lines 113-125): Currently REUSES previously inpainted images, causing quality loss. Tasks 1-9 FIX this.
-2. **Response Model Incomplete** (`backend/app/models/inpaint_response.py`): Missing patch coordinate fields. Task 3 adds them.
-3. **Frontend Uses Mutable Base** (`frontend/src/components/CanvasEditor.tsx`): `baseImageUrl` changes on each inpaint. Tasks 5-8 fix this.
-4. **No Colorspace Optimization** (`backend/app/services/pdf_processor.py`): Uses default RGB. Tasks 10-11 add detection.
-5. **No Compression** (`compile_images_to_pdf`): No compress parameter. Task 12 adds it (BREAKING CHANGE).
+**Phase 0 (Bug Fixes) - COMPLETED:**
+- ✅ Non-destructive patch-based inpainting workflow (Tasks 1-9)
+- ✅ Colorspace detection and optimization (Tasks 10-11)
+- ✅ JPEG compression for export (Tasks 12-14)
+- ✅ Canvas rendering fix (Task 15)
 
-**Phase 1 = FIXING BROKEN CODE, not adding new features!**
+**Current Status:**
+- Backend has full patch-based inpainting with `inpaint_patch()` method
+- Frontend has patch-based rendering with `InpaintedPatch` state management
+- PDF processor has colorspace detection and JPEG compression
+- Patch serving endpoint exists at `/api/patches/{document_id}/{page_number}/{filename}`
+- Export API uses compression by default (compress=True)
 
-## Phase 1: Critical Bug Fixes (NEW - HIGH PRIORITY)
+**Remaining Work:**
+- Add optional compression parameter to export API for user choice
+- Create export options modal in frontend
+- Add production deployment configurations (Docker, Azure, Vercel)
+- Implement monitoring and observability features
+- Add production optimizations (health checks, metrics, etc.)
 
-### Bug Fix 1: Non-Destructive Inpainting Workflow
+## Phase 0: Critical Bug Fixes (COMPLETED)
+
+### Bug Fix 1: Non-Destructive Inpainting Workflow (COMPLETED)
 
 - [x] 1. Implement Bounding Box Calculation
 
@@ -158,9 +169,14 @@ This implementation plan breaks down the production readiness work into discrete
   - Measure and log processing time improvements
   - _Requirements: 1.7_
 
-### Bug Fix 2: Optimized PDF Processing
+### Bug Fix 2: Optimized PDF Processing (COMPLETED)
 
-- [ ] 10. Implement Colorspace Detection
+- [x] 10. Implement Colorspace Detection
+
+
+
+
+
   - Add `detect_colorspace()` method to `backend/app/services/pdf_processor.py`
   - Analyze page pixmap at low resolution (72 DPI)
   - Check if page is grayscale by comparing R==G==B channels
@@ -168,15 +184,25 @@ This implementation plan breaks down the production readiness work into discrete
   - Add logging for detected colorspace per page
   - _Requirements: 3.2_
 
-- [ ] 11. Update PDF to Image Conversion
+
+
+
+- [x] 11. Update PDF to Image Conversion
+
+
   - Modify `convert_pdf_to_images()` in `backend/app/services/pdf_processor.py`
   - Call `detect_colorspace()` for each page before conversion
   - Use detected colorspace in `page.get_pixmap(colorspace=...)` call
   - Log size reduction achieved (compare to RGBA size)
   - Maintain 300 DPI resolution
+
+
+
   - _Requirements: 3.1, 3.2_
 
-- [ ] 12. Implement JPEG Compression for Export
+- [x] 12. Implement JPEG Compression for Export
+
+
   - Modify `compile_images_to_pdf()` in `backend/app/services/pdf_processor.py`
   - Add `compress: bool = True` parameter to method signature (BREAKING CHANGE)
   - Find and update all callers of this method (check backend/app/api/export.py)
@@ -184,18 +210,30 @@ This implementation plan breaks down the production readiness work into discrete
   - Convert RGBA to RGB with white background
   - Convert LA to L (grayscale)
   - Compress to JPEG at 85% quality using io.BytesIO buffer
+
   - Insert compressed JPEG stream into PyMuPDF page using `page.insert_image(rect, stream=jpeg_data)`
   - _Requirements: 3.3, 3.4_
+-
 
-- [ ] 13. Add Compression Statistics Logging
+- [x] 13. Add Compression Statistics Logging
+
+
+
   - Track original image sizes in `compile_images_to_pdf()`
   - Track compressed JPEG sizes
+
   - Calculate and log compression ratio
   - Log total size reduction for entire PDF
   - Add metrics for monitoring file size trends
   - _Requirements: 3.7_
+-
 
-- [ ]* 14. Test File Size Optimization
+- [x] 14. Test File Size Optimization
+
+
+
+
+
   - Test with 20KB scanned B&W PDF
   - Verify export is under 10MB (requirement: within 10x original)
   - Test with color PDFs and mixed content
@@ -203,293 +241,368 @@ This implementation plan breaks down the production readiness work into discrete
   - Verify text readability after compression
   - _Requirements: 3.5, 3.6_
 
-## Phase 1: Canvas Rendering Fix (COMPLETED BEFORE SPEC CREATION)
+## Phase 1: Compressed Export Feature
 
-- [x] 15. Fix PDF Canvas Rendering Issue
-  - NOTE: This task was completed BEFORE this spec was created
-  - It addressed the immediate rendering issue but did NOT fix the quality degradation bug
-  - Tasks 1-14 (Phase 0) are NEW work to fix the underlying quality issues
-  - Modify `frontend/src/components/CanvasEditor.tsx` to add explicit layer redraw after image load
-  - Add cache-busting timestamp to image URLs to prevent stale cache issues
-  - Implement comprehensive error logging for image load failures with URL and error details
-  - Add error toast notification when image fails to load
-  - Test with various PDF sizes and formats to ensure consistent rendering
-  - _Requirements: 2.1, 2.2, 2.3, 2.4, 2.5_
+- [x] 16. Add Optional Compression Parameter to Export API
 
-## Phase 2: Compressed Export Feature
 
-- [ ] 16. Implement Backend Compression Service
-  - Create `backend/app/utils/compression.py` with image compression function using PIL/Pillow
-  - Implement JPEG compression at 85% quality with RGB conversion for RGBA images
-  - Add dimension reduction logic to limit maximum dimension to 2048px
-  - Implement compression ratio logging and statistics tracking
-  - _Requirements: 4.3, 4.4, 4.5_
 
-- [ ] 17. Update Export API Endpoint
-  - Modify `backend/app/api/export.py` to accept `compress` boolean parameter
-  - Integrate compression service into export workflow
+
+
+
+
+
+
+
+
+  - Modify `backend/app/models/export_request.py` to add `compress: bool = True` field
+  - Update `backend/app/api/export.py` to use `request.compress` instead of hardcoded `compress=True`
+  - Ensure backward compatibility (default to True if not specified)
   - Add Content-Length header to response for file size tracking
-  - Implement error handling for compression failures with fallback to original
-  - Log compression statistics (original size, compressed size, ratio)
   - _Requirements: 4.2, 4.3, 4.4_
+  - NOTE: Compression logic already exists in `pdf_processor.compile_images_to_pdf()`
+-
 
-- [ ] 18. Create Export Options Modal Component
+- [x] 17. Create Export Options Modal Component
+
+
+
+
   - Create `frontend/src/components/ExportOptionsModal.tsx` with two export options
   - Design modal UI with "Download Normal" and "Download Compressed" buttons
-  - Add option descriptions and file size estimates
-  - Implement modal open/close state management
+  - Add option descriptions (Normal: "Original quality, larger file size" / Compressed: "Reduced file size (~40-60% smaller), good quality")
+  - Implement modal open/close state management with props: `isOpen`, `onClose`, `onExportNormal`, `onExportCompressed`, `isExporting`
   - Add loading state during export operations
+  - Style with CSS to match existing UI
   - _Requirements: 4.1_
 
-- [ ] 19. Integrate Export Modal into Frontend
-  - Modify `frontend/src/App.tsx` to add export modal state management
-  - Update export handler to pass compression flag to API
+- [x] 18. Integrate Export Modal into Frontend
+
+
+
+
+
+  - Modify `frontend/src/App.tsx` to add export modal state: `showExportModal`, `setShowExportModal`
+  - Replace direct export call with modal trigger: `handleExportClick` opens modal
+  - Create `handleExport(compressed: boolean)` function that accepts compression flag
+  - Update export API call to include `compress` parameter in request body
   - Extract file size from response headers and display to user
   - Add success toast with file size and compression information
   - Update download filename to include "_compressed" suffix for compressed exports
   - _Requirements: 4.1, 4.2, 4.6_
 
-- [ ]* 20. Add Export Feature Tests
-  - Write unit tests for compression utility function
-  - Write integration tests for export API with compression enabled/disabled
+
+- [x] 19. Add Export Feature Tests
+
+
+
+
+
+  - Test export API with compression enabled/disabled
   - Test file size reduction meets 40% minimum requirement
   - Test visual quality of compressed PDFs
+  - Verify modal UI displays correctly
   - _Requirements: 4.4, 4.5_
 
-## Phase 3: Backend Production Optimization
+## Phase 2: Backend Production Optimization
 
-- [ ] 21. Create Multi-Stage Dockerfile
+- [x] 20. Create Multi-Stage Dockerfile
+
+
+
+
+
   - Create optimized `backend/Dockerfile` with builder and runtime stages
-  - Configure non-root user for security
-  - Implement minimal runtime dependencies
-  - Add health check command
-  - Configure Gunicorn with optimal worker settings (3 workers, preload enabled)
+  - Stage 1 (builder): Install build dependencies (gcc, g++) and Python packages
+  - Stage 2 (runtime): Copy only Python packages and app code, minimal dependencies
+  - Configure non-root user `appuser` for security
+  - Add HEALTHCHECK command that calls `/health` endpoint
+  - Set environment variables: PYTHONUNBUFFERED=1, PYTHONDONTWRITEBYTECODE=1
+  - Expose port 8000
+  - CMD: Run with Gunicorn (3 workers, uvicorn worker class, 120s timeout, preload enabled)
   - _Requirements: 5.1, 5.8, 7.1_
 
-- [ ] 22. Implement Health Check Endpoints
-  - Enhance existing `/health` endpoint in `backend/app/main.py` to include more details
-  - Create new `/ready` endpoint with model loading verification
-  - Add memory and disk usage checks to readiness probe using psutil
-  - Return appropriate HTTP status codes (200 for healthy, 503 for not ready)
+- [x] 21. Enhance Health Check Endpoints
+
+
+
+
+- [ ] 21. Enhance Health Check Endpoints
+  - Enhance existing `/health` endpoint in `backend/app/main.py` to return timestamp
+  - Create new `/ready` endpoint with comprehensive readiness checks:
+    - Check if inpainting model is loaded (`inpainting_service.model_loaded`)
+    - Check memory usage with psutil (warn if >90%)
+    - Check disk usage with psutil (warn if >90%)
+    - Return 200 if ready, 503 if not ready
+  - Add psutil to `backend/requirements.txt`
   - _Requirements: 5.6_
 
-- [ ] 23. Add Concurrent Request Handling
-  - Modify `backend/app/services/inpainting_service.py` to use ThreadPoolExecutor
-  - Implement asyncio Semaphore for concurrency control (max 3 concurrent)
-  - Add async wrapper for synchronous inpainting operations
-  - Implement model loading in thread pool to avoid blocking startup
-  - _Requirements: 5.2_
 
-- [ ] 24. Implement Structured Logging
-  - Create `backend/app/utils/logging_config.py` with JSON formatter
-  - Configure log sampling for production (10% sampling rate)
-  - Add request ID to all log entries
-  - Implement log level configuration via environment variable
+- [x] 22. Implement Structured Logging
+
+
+
+
+  - Create `backend/app/utils/logging_config.py` with JSONFormatter class
+  - Format logs as JSON with fields: timestamp, level, logger, message, module, function, line
+  - Add exception field if exc_info is present
+  - Add request_id field if available in record
+  - Configure log sampling for production (10% sampling via SamplingFilter class)
+  - Implement log level configuration via LOG_LEVEL environment variable
+  - Update `backend/app/main.py` to use new logging configuration
   - _Requirements: 5.5, 8.4_
 
-- [ ] 25. Add Request Tracing Middleware
-  - Create `backend/app/middleware/tracing.py` for request tracing
-  - Generate unique request ID for each request
-  - Log request start, completion, and duration
-  - Add request ID to response headers (X-Request-ID)
-  - Implement error logging with request context
-  - Register middleware in `backend/app/main.py`
+- [x] 23. Add Request Tracing Middleware
+
+
+
+  - Create `backend/app/middleware/tracing.py` with request_tracing_middleware function
+  - Generate unique request ID using uuid.uuid4() for each request
+  - Store request_id in request.state
+  - Log request start with request_id, method, path, client_ip
+  - Log request completion with request_id, method, path, status_code, duration_ms
+  - Add X-Request-ID header to response
+  - Log errors with request context
+  - Register middleware in `backend/app/main.py` using `app.middleware("http")`
   - _Requirements: 5.5, 8.1_
 
-- [ ] 26. Implement Prometheus Metrics
+
+
+- [x] 24. Implement Prometheus Metrics
+
+
+
   - Add `prometheus-client` to `backend/requirements.txt`
-  - Create `backend/app/api/metrics.py` with Prometheus metrics endpoint
-  - Add request count counter with method, endpoint, and status labels
-  - Add request duration histogram
-  - Add inpainting duration histogram with appropriate buckets
-  - Add active requests gauge and model memory usage gauge
+  - Create `backend/app/api/metrics.py` with metrics endpoint
+  - Define metrics: request_count (Counter), request_duration (Histogram), inpainting_duration (Histogram with buckets [0.5, 1, 2, 5, 10, 30, 60]), active_requests (Gauge), model_memory_usage (Gauge)
+  - Create `/metrics` GET endpoint that returns `generate_latest()` with media_type="text/plain"
   - Register metrics router in `backend/app/main.py`
   - _Requirements: 8.5_
 
-- [ ] 27. Add Circuit Breaker Pattern
-  - Create `backend/app/utils/circuit_breaker.py` with CircuitBreaker class
-  - Implement three states: CLOSED, OPEN, HALF_OPEN
-  - Configure failure threshold (5 failures) and timeout (60 seconds)
-  - Integrate circuit breaker with `backend/app/services/inpainting_service.py`
-  - _Requirements: 5.7_
 
-- [ ]* 28. Add Backend Integration Tests
-  - Write tests for health check endpoints
-  - Write tests for concurrent request handling
-  - Write load tests for 3+ concurrent inpainting requests
-  - Test circuit breaker behavior under failure conditions
+
+
+
+
+- [x] 25. Add Backend Integration Tests
+
+
+
+  - Write tests for /health and /ready endpoints
+  - Test readiness endpoint returns 503 when model not loaded
+  - Test metrics endpoint returns Prometheus format
+  - Verify request tracing adds X-Request-ID header
   - _Requirements: 5.2, 5.6_
 
-## Phase 4: Azure Container Apps Configuration
+## Phase 3: Azure Container Apps Configuration
 
-- [ ] 29. Create Azure Container Apps Configuration
+- [x] 26. Create Azure Container Apps Configuration
+
+
+
+
+
   - Create `azure-container-app.yaml` with complete configuration
-  - Configure ingress with CORS policy for Vercel frontend
-  - Set resource limits (2 CPU, 4GB RAM)
-  - Configure liveness, readiness, and startup probes
-  - Set up multi-metric scaling rules (HTTP, CPU, memory)
-  - Configure environment variables for production
+  - Configure ingress: external=true, targetPort=8000, CORS for Vercel frontend
+  - Set resource limits: cpu=2.0, memory=4Gi
+  - Configure probes:
+    - Liveness: /health, initialDelay=30s, period=30s, timeout=10s, failure=3
+    - Readiness: /ready, initialDelay=40s, period=10s, timeout=10s, failure=3
+    - Startup: /health, initialDelay=0s, period=5s, timeout=3s, failure=12
+  - Set up scaling rules: minReplicas=1, maxReplicas=10, HTTP (10 concurrent), CPU (70%), Memory (80%)
+  - Configure environment variables: ENVIRONMENT=production, LOG_LEVEL=INFO, MAX_WORKERS=3
   - _Requirements: 5.1, 5.2, 5.6, 7.2, 7.5_
 
-- [ ] 30. Create Deployment Scripts
-  - Create `scripts/deploy-backend.sh` for Azure deployment
-  - Add commands for building and pushing Docker image to ACR
-  - Add commands for creating/updating container app
-  - Document required Azure CLI commands
-  - Add rollback procedure documentation
-  - _Requirements: 7.1, 7.2_
 
-## Phase 5: Frontend Production Optimization
 
-- [ ] 31. Implement Code Splitting and Lazy Loading
-  - Modify `frontend/src/App.tsx` to lazy load CanvasEditor component
-  - Lazy load DocumentUpload and ExportOptionsModal components
-  - Add webpack chunk names and prefetch hints
-  - Wrap lazy components in Suspense with loading fallback
+- [x] 27. Create Deployment Documentation
+  - Create `docs/DEPLOYMENT.md` with Azure deployment instructions
+  - Document Azure CLI commands for:
+    - Creating resource group
+    - Creating Container Apps environment
+    - Building and pushing Docker image to ACR
+    - Creating/updating container app
+  - Document required environment variables
+  - Add rollback procedure using `az containerapp revision` commands
+  - Document cost estimates and optimization strategies
+  - _Requirements: 7.1, 7.2, 7.4_
+
+## Phase 4: Frontend Production Optimization
+
+- [x] 28. Implement Mobile Responsiveness and UI Improvements
+
+  - Update `frontend/src/App.tsx` to add responsive layout with media queries
+  - Make canvas editor responsive:
+    - Add viewport meta tag in `frontend/index.html` for mobile scaling
+    - Update `frontend/src/components/CanvasEditor.tsx` to handle touch events for mobile
+    - Add responsive toolbar that collapses on mobile (hamburger menu or bottom sheet)
+    - Ensure canvas scales properly on different screen sizes
+  - Improve UI/UX:
+    - Add loading skeletons for better perceived performance
+    - Improve button and control sizes for touch targets (minimum 44x44px)
+    - Add swipe gestures for page navigation on mobile
+    - Improve error messages and toast notifications for mobile
+    - Add responsive typography (use rem/em units)
+  - Update CSS files to use flexbox/grid for responsive layouts
+  - Test on mobile devices (iOS Safari, Android Chrome) and tablets
+  - Ensure accessibility (ARIA labels, keyboard navigation, screen reader support)
+  - _Requirements: 6.1, 6.2_
+
+- [ ] 29. Implement Code Splitting and Lazy Loading
+  - Modify `frontend/src/App.tsx` to use React.lazy() for heavy components
+  - Lazy load CanvasEditor: `const CanvasEditor = lazy(() => import(/* webpackChunkName: "canvas-editor", webpackPrefetch: true */ './components/CanvasEditor'))`
+  - Lazy load DocumentUpload and ExportOptionsModal similarly
+  - Wrap lazy components in Suspense with LoadingSpinner fallback
   - _Requirements: 6.2, 6.4_
 
-- [ ] 32. Optimize Vite Configuration
-  - Update `frontend/vite.config.ts` with production optimizations
-  - Install required packages: `vite-plugin-pwa`, `rollup-plugin-visualizer`, `vite-plugin-compression`
-  - Configure manual chunks for vendor libraries (React, Konva, Axios)
-  - Enable Terser minification with console removal
-  - Add Brotli and Gzip compression plugins
-  - Configure PWA plugin with service worker and caching strategies
-  - Add bundle analyzer plugin for build analysis
-  - Update `frontend/package.json` scripts to include build:analyze
+- [ ] 30. Optimize Vite Configuration
+  - Install packages: `npm install -D vite-plugin-pwa rollup-plugin-visualizer vite-plugin-compression`
+  - Update `frontend/vite.config.ts`:
+    - Add VitePWA plugin with service worker and manifest configuration
+    - Add compression plugins for Gzip and Brotli
+    - Add visualizer plugin (only when ANALYZE=true)
+    - Configure build.rollupOptions.output.manualChunks for vendor splitting (react-vendor, konva-vendor, pdf-vendor, axios-vendor)
+    - Enable Terser minification with drop_console=true
+    - Set build.chunkSizeWarningLimit=1000
+  - Update `frontend/package.json` to add `"build:analyze": "ANALYZE=true vite build"` script
   - _Requirements: 6.4, 6.5, 6.6_
 
-- [ ] 33. Implement Retry Logic with Exponential Backoff
-  - Create `frontend/src/utils/retry.ts` with retry utility function
-  - Configure retry for 408, 429, 500, 502, 503, 504 status codes
-  - Implement exponential backoff (1s, 2s, 4s delays)
-  - Add retry interceptor to existing Axios instance in `frontend/src/utils/api.ts`
+- [ ] 31. Implement Retry Logic with Exponential Backoff
+  - Create `frontend/src/utils/retry.ts` with retryWithBackoff function
+  - Configure retry for status codes: 408, 429, 500, 502, 503, 504
+  - Implement exponential backoff: initialDelay=1000ms, maxDelay=10000ms, backoffMultiplier=2
+  - Update `frontend/src/utils/api.ts` to add retry interceptor to axios instance
+  - Track retry count in config.__retryCount, max 2 retries
   - _Requirements: 6.7_
 
-- [ ] 34. Add Error Boundary Component
-  - Create `frontend/src/components/ErrorBoundary.tsx`
-  - Implement error catching and logging
-  - Add error reporting to backend monitoring endpoint
-  - Display user-friendly error message with refresh option
-  - Wrap App component with ErrorBoundary
+- [ ] 32. Add Error Boundary Component
+  - Create `frontend/src/components/ErrorBoundary.tsx` class component
+  - Implement getDerivedStateFromError and componentDidCatch
+  - Log errors to console and send to `/api/log-error` endpoint (if not localhost)
+  - Display user-friendly error UI with "Refresh Page" button
+  - Wrap App component with ErrorBoundary in `frontend/src/main.tsx`
   - _Requirements: 8.3_
 
-- [ ] 35. Implement Web Vitals Tracking
-  - Install `web-vitals` package: `npm install web-vitals`
-  - Create `frontend/src/utils/webVitals.ts` for performance monitoring
-  - Track CLS, FID, FCP, LCP, and TTFB metrics
-  - Send metrics to analytics endpoint using sendBeacon
-  - Integrate Web Vitals reporting in `frontend/src/main.tsx` for production
+- [ ] 33. Implement Web Vitals Tracking
+  - Install package: `npm install web-vitals`
+  - Create `frontend/src/utils/webVitals.ts` with reportWebVitals function
+  - Import and call onCLS, onFID, onFCP, onLCP, onTTFB from 'web-vitals'
+  - Send metrics to `/api/analytics` using navigator.sendBeacon or fetch with keepalive
+  - Call reportWebVitals() in `frontend/src/main.tsx` only in production (import.meta.env.PROD)
   - _Requirements: 6.1_
 
-- [ ] 36. Create Vercel Configuration
-  - Create `vercel.json` with build and routing configuration
-  - Configure security headers (CSP, X-Frame-Options, etc.)
-  - Set up cache headers for static assets (1 year) and HTML (no-cache)
-  - Configure API proxy to Azure Container Apps backend
-  - Add environment variable configuration
+- [ ] 34. Create Vercel Configuration
+  - Create `vercel.json` with:
+    - Build configuration: use @vercel/static-build, distDir="dist"
+    - Routes: proxy /api/* to Azure backend, /* to /index.html
+    - Security headers: X-Content-Type-Options, X-Frame-Options, X-XSS-Protection, Referrer-Policy, Permissions-Policy
+    - Cache headers: /assets/* and *.js/*.css (1 year immutable), /index.html (no-cache)
+    - Environment variables: VITE_API_URL
   - _Requirements: 7.3, 7.5, 7.6_
 
-- [ ]* 37. Add Frontend Performance Tests
+- [ ]* 35. Add Frontend Performance Tests
   - Run Lighthouse audit and ensure score >90
   - Test bundle size is under 500KB initial load
   - Verify lazy loading works correctly
   - Test service worker caching behavior
+  - Test mobile responsiveness on various devices
   - _Requirements: 6.1, 6.4_
 
-## Phase 6: Monitoring and Observability
+## Phase 5: Monitoring and Observability
 
-- [ ] 38. Set Up Azure Monitor Integration
-  - Add Azure monitoring packages to `backend/requirements.txt`: `opencensus-ext-azure`, `opencensus-ext-requests`, `opencensus-ext-logging`
-  - Create `backend/app/utils/monitoring.py` with Application Insights setup
-  - Configure OpenCensus trace exporter for Azure
-  - Add custom metrics for inpainting duration and export file size
-  - Create metric views with distribution aggregations
-  - Initialize monitoring in `backend/app/main.py` startup
+- [ ] 36. Set Up Azure Monitor Integration (Optional)
+  - Add packages to `backend/requirements.txt`: `opencensus-ext-azure`, `opencensus-ext-requests`, `opencensus-ext-logging`
+  - Create `backend/app/utils/monitoring.py` with setup_monitoring function
+  - Configure OpenCensus trace exporter with APPINSIGHTS_INSTRUMENTATION_KEY
+  - Add custom metrics: inpainting_duration_measure, export_size_measure
+  - Create views with distribution aggregations
+  - Initialize monitoring in `backend/app/main.py` lifespan startup
   - _Requirements: 8.5_
 
-- [ ] 39. Add Request Timeout Configuration
-  - Add `gunicorn` to `backend/requirements.txt`
-  - Create `backend/gunicorn.conf.py` with worker timeout (120s) and graceful timeout (30s)
-  - Update `backend/start.py` to use Gunicorn in production mode
-  - Implement request timeout middleware for inpainting operations
-  - Add timeout error handling with appropriate HTTP status codes
+- [ ] 37. Add Request Timeout Configuration
+  - Add `gunicorn` to `backend/requirements.txt` (if not already present)
+  - Create `backend/gunicorn.conf.py` with configuration:
+    - workers = 3
+    - worker_class = "uvicorn.workers.UvicornWorker"
+    - timeout = 120
+    - graceful_timeout = 30
+    - keepalive = 5
+    - max_requests = 1000
+    - max_requests_jitter = 100
+  - Update Dockerfile CMD to use gunicorn with config file
   - _Requirements: 5.7_
 
-- [ ]* 40. Configure Monitoring Dashboards
-  - Create Azure Monitor dashboard for backend metrics
-  - Set up alert rules for high error rates and slow responses
-  - Configure Vercel Analytics for frontend monitoring
-  - Document monitoring setup and alert thresholds
+- [ ]* 38. Configure Monitoring Dashboards (Optional)
+  - Document how to create Azure Monitor dashboard for backend metrics
+  - Document alert rules for high error rates (>1%) and slow responses (>5s P95)
+  - Document Vercel Analytics setup for frontend monitoring
+  - Create monitoring setup guide in docs/MONITORING.md
   - _Requirements: 8.5, 8.6_
 
-## Phase 7: Documentation and Deployment
+## Phase 6: Documentation and Deployment
 
-- [ ] 41. Create Deployment Documentation
-  - Update README.md with deployment instructions for Azure and Vercel
-  - Document all required environment variables
-  - Create architecture diagram showing frontend, backend, and Azure services
-  - Document rollback procedures
-  - Create troubleshooting guide for common issues
+- [ ] 39. Update README with Deployment Instructions
+  - Update `README.md` with deployment sections:
+    - Backend deployment to Azure Container Apps (reference docs/DEPLOYMENT.md)
+    - Frontend deployment to Vercel
+    - Environment variables for both environments
+    - Local development setup
+  - Add architecture diagram (can be Mermaid diagram in markdown)
+  - Add troubleshooting section for common issues
   - _Requirements: 7.4_
 
-- [ ] 42. Create Pre-Deployment Checklist
-  - Document security checklist (secrets, CORS, rate limiting, HTTPS)
-  - Document performance checklist (Docker build, health checks, caching)
-  - Document monitoring checklist (logging, metrics, alerts)
-  - Document testing checklist (unit tests, integration tests, load tests)
+- [ ] 40. Create Pre-Deployment Checklist
+  - Create `docs/PRE_DEPLOYMENT_CHECKLIST.md` with sections:
+    - Security: secrets in env vars, CORS configured, HTTPS enforced, input validation
+    - Performance: Docker multi-stage build, health checks, caching headers
+    - Monitoring: structured logging, metrics endpoint, error tracking
+    - Testing: unit tests passing, integration tests passing, load testing completed
   - _Requirements: 7.1, 7.2, 7.3, 7.4, 7.5, 7.6, 7.7_
 
-- [ ]* 43. Perform Final Testing
-  - Run full end-to-end test suite
-  - Perform load testing with 50+ concurrent users
-  - Verify all health checks and monitoring endpoints
-  - Test rollback procedures
-  - Verify cost estimates align with actual usage
+- [ ]* 41. Perform Final Testing
+  - Run end-to-end tests for upload, inpaint, export workflows
+  - Test health check endpoints (/health, /ready)
+  - Test metrics endpoint (/metrics)
+  - Verify CORS configuration works with frontend
+  - Test export with both compression options
+  - Test mobile responsiveness on real devices
   - _Requirements: 5.2, 5.6, 8.5_
 
-## Phase 8: Cost Optimization
+## Implementation Notes
 
-- [ ] 44. Implement Cost Optimization Features
-  - Add log sampling configuration for production (10% sampling)
-  - Configure scale-to-zero for non-production environments
-  - Implement automatic cleanup of temporary files
-  - Add Azure Blob Storage integration for temporary file storage
-  - Document cost optimization strategies and estimated monthly costs
-  - _Requirements: 5.4, 5.8_
-
-## Notes
-
-- **Phase 1 is NEW and HIGH PRIORITY** - These tasks fix critical bugs that cause quality degradation and file size explosions
 - Tasks marked with `*` are optional and focus on testing/validation
 - Each task should be completed and tested before moving to the next
 - All code changes should include appropriate error handling and logging
 - Environment-specific configuration should use environment variables
 - Security best practices should be followed throughout implementation
 
-## Current Codebase Structure
+## Current Codebase Status
 
-**Backend**:
-- Main app: `backend/app/main.py` (FastAPI app with lifespan management)
-- API routes: `backend/app/api/` (upload.py, pages.py, inpaint.py, export.py, session.py)
-- Services: `backend/app/services/` (inpainting_service.py, pdf_processor.py, session_manager.py, document_registry.py)
-- Utils: `backend/app/utils/` (file_validator.py)
-- Models: `backend/app/models/` (Pydantic models for requests/responses)
-- Entry point: `backend/start.py` (supports --dev and --prod modes)
-- Current dependencies: FastAPI, Uvicorn, PyMuPDF, Pillow, ONNX Runtime
+**Backend (Completed Features)**:
+- ✅ Patch-based inpainting with `InpaintingService.inpaint_patch()`
+- ✅ Colorspace detection in `PDFProcessor.detect_colorspace()`
+- ✅ JPEG compression in `PDFProcessor.compile_images_to_pdf(compress=True)`
+- ✅ Patch serving endpoint at `/api/patches/{document_id}/{page_number}/{filename}`
+- ✅ Basic health check at `/health`
+- ✅ Session management with periodic cleanup
+- ✅ Comprehensive logging throughout
 
-**Frontend**:
-- Main app: `frontend/src/App.tsx`
-- Components: `frontend/src/components/` (CanvasEditor, DocumentUpload, Toolbar, etc.)
-- Utils: `frontend/src/utils/` (api.ts, browserDetection.ts, performance.ts)
-- Current dependencies: React, Konva, Axios, Vite
-- Build tool: Vite (basic configuration)
+**Frontend (Completed Features)**:
+- ✅ Patch-based rendering with `InpaintedPatch` state
+- ✅ Layered canvas rendering (base image + patches + text)
+- ✅ Export with flattened image generation
+- ✅ Error handling and loading states
 
 **Missing Infrastructure**:
-- No Dockerfile yet
-- No Azure Container Apps configuration
-- No Vercel configuration
-- No production monitoring setup
-- No health check endpoints beyond basic /health
-- No compression service
-- No export modal component
+- ❌ Dockerfile for backend
+- ❌ Azure Container Apps configuration
+- ❌ Vercel configuration
+- ❌ Enhanced health check endpoints (/ready)
+- ❌ Prometheus metrics endpoint
+- ❌ Request tracing middleware
+- ❌ Export options modal in frontend
+- ❌ Optional compression parameter in export API
+- ❌ Production-optimized Vite configuration
+- ❌ Code splitting and lazy loading
+- ❌ Web vitals tracking
+- ❌ Error boundary component

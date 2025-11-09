@@ -1,13 +1,17 @@
-import { useState, useRef, useCallback } from 'react';
+import { useState, useRef, useCallback, useEffect } from 'react';
 import DocumentUpload from './components/DocumentUpload';
 import PageThumbnails from './components/PageThumbnails';
 import CanvasEditor from './components/CanvasEditor';
 import Toast from './components/Toast';
 import LoadingSpinner from './components/LoadingSpinner';
 import BrowserCompatibilityWarning from './components/BrowserCompatibilityWarning';
+import ExportOptionsModal from './components/ExportOptionsModal';
+import SwipeHint from './components/SwipeHint';
+import PageIndicator from './components/PageIndicator';
 import { Document as DocumentType, Page, ExportRequest, ExportPageData } from './types';
 import { PageState } from './types/editor';
 import { PERFORMANCE_CONSTRAINTS } from './utils/constants';
+import { useSwipeGesture } from './hooks/useSwipeGesture';
 import api from './utils/api';
 import './App.css';
 
@@ -18,6 +22,7 @@ function App() {
   const [isLoadingPage, setIsLoadingPage] = useState<boolean>(false);
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [showToast, setShowToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
+  const [showExportModal, setShowExportModal] = useState<boolean>(false);
   
   // Page state management for persistence across page switches
   const [pageStates, setPageStates] = useState<Map<number, PageState>>(new Map());
@@ -147,14 +152,72 @@ function App() {
 
   // Store reference to the current page's flattening function
   const currentPageFlattenRef = useRef<(() => Promise<string>) | null>(null);
+  const editorContentRef = useRef<HTMLDivElement>(null);
 
   const handleGetFlattenedImage = (getFlattenFn: () => Promise<string>) => {
     currentPageFlattenRef.current = getFlattenFn;
   };
 
-  const handleExport = async () => {
+  // Swipe gesture handlers for page navigation on mobile
+  const handleSwipeLeft = useCallback(() => {
+    if (!document || currentPageNumber >= document.pageCount) return;
+    handlePageSelect(currentPageNumber + 1);
+  }, [document, currentPageNumber]);
+
+  const handleSwipeRight = useCallback(() => {
+    if (!document || currentPageNumber <= 1) return;
+    handlePageSelect(currentPageNumber - 1);
+  }, [document, currentPageNumber]);
+
+  // Enable swipe gestures on the editor content area
+  useSwipeGesture(editorContentRef, {
+    onSwipeLeft: handleSwipeLeft,
+    onSwipeRight: handleSwipeRight,
+    minSwipeDistance: 75,
+    maxSwipeTime: 400,
+  });
+
+  // Keyboard navigation for accessibility
+  useEffect(() => {
     if (!document) return;
 
+    const handleKeyDown = (e: KeyboardEvent) => {
+      // Arrow keys for page navigation (when not editing text)
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
+        return; // Don't interfere with text input
+      }
+
+      if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+        e.preventDefault();
+        if (currentPageNumber > 1) {
+          handlePageSelect(currentPageNumber - 1);
+        }
+      } else if (e.key === 'ArrowRight' || e.key === 'PageDown') {
+        e.preventDefault();
+        if (currentPageNumber < document.pageCount) {
+          handlePageSelect(currentPageNumber + 1);
+        }
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        handlePageSelect(1);
+      } else if (e.key === 'End') {
+        e.preventDefault();
+        handlePageSelect(document.pageCount);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [document, currentPageNumber]);
+
+  const handleExportClick = () => {
+    setShowExportModal(true);
+  };
+
+  const handleExport = async (compressed: boolean) => {
+    if (!document) return;
+
+    setShowExportModal(false);
     setIsExporting(true);
 
     try {
@@ -252,30 +315,39 @@ function App() {
         });
       }
 
-      // Call export API
+      // Call export API with compression parameter
       const exportRequest: ExportRequest = {
         document_id: currentDocument.id,
         pages: exportPages,
+        compress: compressed,
       };
 
       const response = await api.post('/export', exportRequest, {
         responseType: 'blob',
       });
 
-      // Create download link
+      // Extract file size from response headers or blob
+      const fileSize = response.data.size;
+      const fileSizeMB = (fileSize / (1024 * 1024)).toFixed(2);
+
+      // Create download link with appropriate filename
       const blob = new Blob([response.data], { type: 'application/pdf' });
       const url = window.URL.createObjectURL(blob);
       const link = window.document.createElement('a');
       link.href = url;
-      link.download = `${currentDocument.filename.replace('.pdf', '')}_edited.pdf`;
+      const baseFilename = currentDocument.filename.replace('.pdf', '');
+      link.download = compressed 
+        ? `${baseFilename}_edited_compressed.pdf`
+        : `${baseFilename}_edited.pdf`;
       window.document.body.appendChild(link);
       link.click();
       window.document.body.removeChild(link);
       window.URL.revokeObjectURL(url);
 
-      // Display success message
+      // Display success message with file size
+      const compressionInfo = compressed ? ' (compressed)' : '';
       setShowToast({
-        message: 'PDF exported successfully!',
+        message: `PDF exported successfully${compressionInfo}! File size: ${fileSizeMB} MB`,
         type: 'success'
       });
       setTimeout(() => {
@@ -309,26 +381,26 @@ function App() {
     <div className="App">
       <BrowserCompatibilityWarning />
       
-      <header className="App-header">
+      <header className="App-header" role="banner">
         <h1>ScanScribe</h1>
         <p>AI-Powered Document Editor</p>
       </header>
 
-      <main className="App-main">
+      <main className="App-main" role="main" aria-label="Document editor workspace">
         {!document ? (
           <DocumentUpload 
             onUploadComplete={handleUploadComplete}
             onError={handleUploadError}
           />
         ) : (
-          <div className="editor-container">
+          <div className="editor-container" role="application" aria-label="PDF document editor">
             <PageThumbnails
               pages={document.pages}
               currentPageNumber={currentPageNumber}
               onPageSelect={handlePageSelect}
             />
             
-            <div className="editor-content">
+            <div className="editor-content" role="region" aria-label="Canvas editing area" ref={editorContentRef}>
               <div className="editor-canvas-area">
                 {isLoadingPage ? (
                   <div className="page-loading">
@@ -349,7 +421,7 @@ function App() {
                         pages: updatedPages,
                       });
                     }}
-                    onExport={handleExport}
+                    onExport={handleExportClick}
                     isExporting={isExporting}
                     hasDocument={!!document}
                     onGetFlattenedImage={handleGetFlattenedImage}
@@ -363,6 +435,22 @@ function App() {
                 )}
               </div>
             </div>
+
+            {/* Page indicator for mobile */}
+            {document && (
+              <PageIndicator
+                currentPage={currentPageNumber}
+                totalPages={document.pageCount}
+              />
+            )}
+
+            {/* Swipe hint for mobile users */}
+            {document && (
+              <SwipeHint
+                currentPage={currentPageNumber}
+                totalPages={document.pageCount}
+              />
+            )}
           </div>
         )}
       </main>
@@ -384,6 +472,14 @@ function App() {
           overlay={true}
         />
       )}
+
+      <ExportOptionsModal
+        isOpen={showExportModal}
+        onClose={() => setShowExportModal(false)}
+        onExportNormal={() => handleExport(false)}
+        onExportCompressed={() => handleExport(true)}
+        isExporting={isExporting}
+      />
     </div>
   );
 }

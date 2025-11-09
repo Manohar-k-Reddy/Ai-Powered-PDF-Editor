@@ -1,0 +1,154 @@
+# Azure Container Apps Configuration for ScanScribe Backend
+# This configuration defines the deployment settings for the ScanScribe backend
+# on Azure Container Apps with production-ready settings.
+
+properties:
+  configuration:
+    # Single revision mode - only one revision active at a time
+    activeRevisionsMode: Single
+    
+    # Ingress configuration for external access
+    ingress:
+      external: true
+      targetPort: 8000
+      transport: auto
+      allowInsecure: false
+      
+      # CORS configuration for Vercel frontend
+      corsPolicy:
+        allowedOrigins:
+          - "https://*.vercel.app"
+          - "https://your-frontend-domain.vercel.app"  # Replace with actual Vercel domain
+        allowedMethods:
+          - GET
+          - POST
+          - PUT
+          - DELETE
+          - OPTIONS
+        allowedHeaders:
+          - "*"
+        exposeHeaders:
+          - "X-Request-ID"
+          - "Content-Length"
+        allowCredentials: true
+        maxAge: 3600
+    
+    # Secrets configuration (reference secrets from Azure Key Vault or Container Apps secrets)
+    secrets: []
+    
+    # Container registry configuration
+    registries:
+      - server: youracr.azurecr.io  # Replace with your Azure Container Registry
+        username: youracr
+        passwordSecretRef: acr-password
+  
+  # Template configuration
+  template:
+    # Container configuration
+    containers:
+      - name: scanscribe-backend
+        image: youracr.azurecr.io/scanscribe-backend:latest  # Replace with your image
+        
+        # Resource limits
+        resources:
+          cpu: 2.0
+          memory: 4Gi
+        
+        # Environment variables
+        env:
+          - name: ENVIRONMENT
+            value: "production"
+          
+          - name: LOG_LEVEL
+            value: "INFO"
+          
+          - name: MAX_WORKERS
+            value: "3"
+          
+          - name: PYTHONUNBUFFERED
+            value: "1"
+          
+          - name: PYTHONDONTWRITEBYTECODE
+            value: "1"
+          
+          - name: WORKER_TIMEOUT
+            value: "120"
+          
+          - name: GRACEFUL_TIMEOUT
+            value: "30"
+          
+          - name: CORS_ORIGINS
+            value: "https://*.vercel.app,https://your-frontend-domain.vercel.app"
+          
+          # Add additional environment variables as needed:
+          # - name: MODEL_PATH
+          #   value: "/app/models"
+          # - name: SESSION_TIMEOUT
+          #   value: "3600"
+          # - name: MAX_UPLOAD_SIZE
+          #   value: "52428800"  # 50MB
+        
+        # Health probes configuration
+        probes:
+          # Liveness probe - checks if container is alive
+          liveness:
+            httpGet:
+              path: /health
+              port: 8000
+              scheme: HTTP
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 3
+            successThreshold: 1
+          
+          # Readiness probe - checks if container is ready to serve traffic
+          readiness:
+            httpGet:
+              path: /ready
+              port: 8000
+              scheme: HTTP
+            initialDelaySeconds: 40
+            periodSeconds: 10
+            timeoutSeconds: 10
+            failureThreshold: 3
+            successThreshold: 1
+          
+          # Startup probe - checks if application has started
+          startup:
+            httpGet:
+              path: /health
+              port: 8000
+              scheme: HTTP
+            initialDelaySeconds: 0
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 12
+    
+    # Scaling configuration
+    scale:
+      minReplicas: 1
+      maxReplicas: 10
+      
+      rules:
+        # HTTP-based scaling - scale based on concurrent requests
+        - name: http-scaling
+          http:
+            metadata:
+              concurrentRequests: "10"
+        
+        # CPU-based scaling - scale when CPU usage exceeds 70%
+        - name: cpu-scaling
+          custom:
+            type: cpu
+            metadata:
+              type: Utilization
+              value: "70"
+        
+        # Memory-based scaling - scale when memory usage exceeds 80%
+        - name: memory-scaling
+          custom:
+            type: memory
+            metadata:
+              type: Utilization
+              value: "80"
