@@ -21,9 +21,6 @@ COPY requirements.txt .
 # Install Python packages to a specific directory
 RUN pip install --no-cache-dir --prefix=/install -r requirements.txt
 
-# Add gunicorn for production server
-RUN pip install --no-cache-dir --prefix=/install gunicorn==21.2.0
-
 # ============================================
 # Stage 2: Runtime
 # ============================================
@@ -67,13 +64,5 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
     CMD curl -f http://localhost:8000/health || exit 1
 
-# Run with Gunicorn
-CMD ["gunicorn", \
-     "app.main:app", \
-     "--workers", "3", \
-     "--worker-class", "uvicorn.workers.UvicornWorker", \
-     "--bind", "0.0.0.0:8000", \
-     "--timeout", "120", \
-     "--preload", \
-     "--access-logfile", "-", \
-     "--error-logfile", "-"]
+# Run with Gunicorn using config file
+CMD ["gunicorn", "app.main:app", "--config", "gunicorn.conf.py"]

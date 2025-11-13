@@ -18,6 +18,7 @@ export interface Page {
   eraseMask?: EraseMask;
   textElements: TextElement[];
   isModified: boolean;
+  isScanned?: boolean;
 }
 
 export interface EraseMask {
@@ -45,4 +46,7 @@ export interface TextElement {
   fontStyle?: 'normal' | 'italic';
   textDecoration?: 'none' | 'underline';
   align?: 'left' | 'center' | 'right';
+  opacity?: number;
+  blurRadius?: number;
+  realisticMode?: boolean;
 }

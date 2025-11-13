@@ -22,6 +22,7 @@ from app.api.metrics import router as metrics_router
 from app.models.error_response import ErrorResponse
 from app.utils.logging_config import setup_logging, get_logger
 from app.middleware.tracing import request_tracing_middleware
+from app.utils.monitoring import setup_monitoring
 
 # Configure structured logging
 # Enable JSON formatting and sampling in production
@@ -61,6 +62,14 @@ async def cleanup_sessions_periodically():
 async def lifespan(app: FastAPI):
     """Manage application lifespan events."""
     global cleanup_task
+    
+    # Startup: Initialize Azure Monitor integration
+    logger.info("Initializing Azure Monitor integration...")
+    monitoring_enabled = setup_monitoring()
+    if monitoring_enabled:
+        logger.info("✓ Azure Monitor integration enabled")
+    else:
+        logger.info("Azure Monitor integration disabled (no instrumentation key)")
     
     # Startup: Start background cleanup task
     logger.info("Starting session cleanup background task...")

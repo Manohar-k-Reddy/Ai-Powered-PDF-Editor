@@ -1,6 +1,6 @@
 // Editor state and history types
 
-export type ToolType = 'erase' | 'text' | 'select';
+export type ToolType = 'hand' | 'erase' | 'text' | 'select';
 
 export interface EditorState {
   currentTool: ToolType;
@@ -21,6 +21,9 @@ export interface TextFormatting {
   fontStyle?: 'normal' | 'italic';
   textDecoration?: 'none' | 'underline';
   align?: 'left' | 'center' | 'right';
+  opacity?: number;
+  blurRadius?: number;
+  realisticMode?: boolean;
 }
 
 export type HistoryActionType = 'erase' | 'text' | 'delete' | 'move' | 'format';

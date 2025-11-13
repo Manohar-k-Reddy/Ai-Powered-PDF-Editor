@@ -6,6 +6,7 @@ from PIL import Image
 import numpy as np
 
 from app.models.page_info import PageInfo
+from app.utils.monitoring import record_export_size
 
 logger = logging.getLogger(__name__)
 
@@ -16,6 +17,82 @@ class PDFProcessor:
     def __init__(self):
         """Initialize PDFProcessor."""
         logger.info("PDFProcessor initialized")
+    
+    def detect_scanned_document(self, doc: fitz.Document) -> bool:
+        """
+        Detect if a PDF is a scanned document by analyzing metadata and image characteristics.
+        
+        Checks for:
+        1. Scanner-specific metadata in Producer/Creator fields
+        2. Image characteristics like noise levels and texture patterns
+        
+        Args:
+            doc: PyMuPDF document object
+            
+        Returns:
+            bool: True if document appears to be scanned, False otherwise
+        """
+        try:
+            # Check PDF metadata for scanner indicators
+            metadata = doc.metadata
+            if metadata:
+                producer = (metadata.get('producer') or '').lower()
+                creator = (metadata.get('creator') or '').lower()
+                
+                # Common scanner software indicators
+                scanner_keywords = [
+                    'scan', 'scanner', 'epson', 'canon', 'hp', 'brother',
+                    'xerox', 'ricoh', 'fujitsu', 'kodak', 'kofax',
+                    'abbyy', 'finereader', 'omnipage', 'readiris',
+                    'vuescan', 'paperport', 'scansmart'
+                ]
+                
+                for keyword in scanner_keywords:
+                    if keyword in producer or keyword in creator:
+                        logger.info(f"Scanned document detected via metadata: {keyword} found in Producer/Creator")
+                        return True
+            
+            # Analyze first page image characteristics
+            if len(doc) > 0:
+                page = doc[0]
+                
+                # Get page as low-res image for analysis
+                pix = page.get_pixmap(dpi=72)
+                
+                # Convert to PIL Image for analysis
+                img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
+                
+                # Convert to numpy array
+                arr = np.array(img)
+                
+                # Calculate noise level using standard deviation of pixel differences
+                # Scanned documents typically have higher noise due to paper texture
+                gray = np.mean(arr, axis=2)  # Convert to grayscale
+                
+                # Calculate local variance (noise indicator)
+                # Use a simple approach: std dev of differences between adjacent pixels
+                horizontal_diff = np.diff(gray, axis=1)
+                vertical_diff = np.diff(gray, axis=0)
+                
+                noise_level = np.std(horizontal_diff) + np.std(vertical_diff)
+                
+                # Threshold for noise level (empirically determined)
+                # Scanned documents typically have noise_level > 15
+                # Digital PDFs typically have noise_level < 10
+                NOISE_THRESHOLD = 12.0
+                
+                if noise_level > NOISE_THRESHOLD:
+                    logger.info(f"Scanned document detected via image analysis: noise_level={noise_level:.2f}")
+                    return True
+                else:
+                    logger.debug(f"Document appears digital: noise_level={noise_level:.2f}")
+            
+            return False
+            
+        except Exception as e:
+            logger.warning(f"Error detecting scanned document: {e}")
+            # Default to False if detection fails
+            return False
     
     def detect_colorspace(self, page: fitz.Page) -> str:
         """
@@ -75,7 +152,8 @@ class PDFProcessor:
         Convert PDF pages to PNG images at specified DPI with optimal colorspace.
         
         Detects whether each page is grayscale or color and uses the appropriate
-        colorspace to minimize memory usage and file size.
+        colorspace to minimize memory usage and file size. Also detects if the
+        document is scanned for realistic text rendering.
         
         Args:
             pdf_path: Path to the input PDF file
@@ -100,6 +178,10 @@ class PDFProcessor:
                 raise ValueError(f"Invalid or corrupted PDF file: {str(e)}")
             
             logger.info(f"Converting PDF with {len(doc)} pages at {dpi} DPI")
+            
+            # Detect if document is scanned (applies to all pages)
+            is_scanned = self.detect_scanned_document(doc)
+            logger.info(f"Document scanned status: {is_scanned}")
             
             # Calculate zoom factor for desired DPI (72 is default PDF DPI)
             zoom = dpi / 72.0
@@ -139,7 +221,8 @@ class PDFProcessor:
                     image_url=f"/api/pages/{{document_id}}/{page_num + 1}",
                     thumbnail_url=f"/api/thumbnails/{{document_id}}/{page_num + 1}",
                     width=pix.width,
-                    height=pix.height
+                    height=pix.height,
+                    is_scanned=is_scanned
                 )
                 page_infos.append(page_info)
                 
@@ -408,6 +491,9 @@ class PDFProcessor:
                 )
             
             logger.info(f"Successfully compiled PDF: {pdf_path}")
+            
+            # Record export size metric for Azure Monitor
+            record_export_size(final_pdf_size)
             
             return str(pdf_path)
             

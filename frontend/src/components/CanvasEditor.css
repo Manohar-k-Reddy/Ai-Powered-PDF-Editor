@@ -9,6 +9,7 @@
   -webkit-user-select: none;
   /* Enable touch actions */
   touch-action: none;
+  flex-direction: column;
 }
 
 .canvas-container {
@@ -27,6 +28,34 @@
   -webkit-overflow-scrolling: touch;
   /* Prevent pull-to-refresh */
   overscroll-behavior: contain;
+  min-height: 0;
+}
+
+/* Mobile-specific canvas adjustments */
+@media (max-width: 767px) {
+  .canvas-editor {
+    /* On mobile, toolbar is fixed, so canvas takes full height */
+    height: 100%;
+    flex-direction: column;
+  }
+
+  .canvas-container {
+    /* Add padding bottom to prevent content from being hidden behind fixed toolbar toggle */
+    padding-bottom: 100px;
+    width: 100%;
+    height: 100%;
+  }
+}
+
+/* Desktop layout */
+@media (min-width: 768px) {
+  .canvas-editor {
+    flex-direction: row;
+  }
+
+  .canvas-container {
+    padding-bottom: 0;
+  }
 }
 
 /* Error Toast for Canvas */

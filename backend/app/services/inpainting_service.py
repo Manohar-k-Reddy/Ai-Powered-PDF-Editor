@@ -6,6 +6,8 @@ import numpy as np
 from PIL import Image
 import onnxruntime as ort
 
+from app.utils.monitoring import record_inpainting_duration
+
 logger = logging.getLogger(__name__)
 
 
@@ -455,6 +457,9 @@ class InpaintingService:
                 f"Patch coordinates: x={result['x']}, y={result['y']}, "
                 f"size={result['width']}x{result['height']}"
             )
+            
+            # Record inpainting duration metric for Azure Monitor
+            record_inpainting_duration(processing_time)
             
             return result
             

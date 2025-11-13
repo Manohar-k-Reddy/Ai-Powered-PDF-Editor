@@ -1,19 +1,24 @@
-import { useState, useRef, useCallback, useEffect } from 'react';
-import DocumentUpload from './components/DocumentUpload';
+import { useState, useRef, useCallback, useEffect, lazy, Suspense } from 'react';
 import PageThumbnails from './components/PageThumbnails';
-import CanvasEditor from './components/CanvasEditor';
 import Toast from './components/Toast';
 import LoadingSpinner from './components/LoadingSpinner';
 import BrowserCompatibilityWarning from './components/BrowserCompatibilityWarning';
-import ExportOptionsModal from './components/ExportOptionsModal';
 import SwipeHint from './components/SwipeHint';
 import PageIndicator from './components/PageIndicator';
+import FeedbackButton from './components/FeedbackButton';
 import { Document as DocumentType, Page, ExportRequest, ExportPageData } from './types';
 import { PageState } from './types/editor';
 import { PERFORMANCE_CONSTRAINTS } from './utils/constants';
 import { useSwipeGesture } from './hooks/useSwipeGesture';
+import { wakeupService } from './services/wakeupService';
+import { keepAliveService } from './services/keepAliveService';
 import api from './utils/api';
 import './App.css';
+
+// Lazy load heavy components for better initial load performance
+const CanvasEditor = lazy(() => import(/* webpackChunkName: "canvas-editor", webpackPrefetch: true */ './components/CanvasEditor'));
+const DocumentUpload = lazy(() => import(/* webpackChunkName: "document-upload", webpackPrefetch: true */ './components/DocumentUpload'));
+const ExportOptionsModal = lazy(() => import(/* webpackChunkName: "export-modal", webpackPrefetch: true */ './components/ExportOptionsModal'));
 
 function App() {
   const [document, setDocument] = useState<DocumentType | null>(null);
@@ -51,6 +56,8 @@ function App() {
       height: pageInfo.height,
       textElements: [],
       isModified: false,
+      // TEMPORARY: Set all pages as scanned for testing realistic text rendering
+      isScanned: pageInfo.is_scanned || pageInfo.isScanned || true,
     }));
 
     // Create Document object
@@ -68,6 +75,9 @@ function App() {
     // Load the first page
     setCurrentPageNumber(1);
     loadPage(1, documentPages[0].imageUrl);
+    
+    // Start keep-alive service to prevent backend scale-down during editing
+    keepAliveService.start();
     
     // Display confirmation message within 2 seconds (requirement 1.5)
     setShowToast({
@@ -177,6 +187,20 @@ function App() {
     maxSwipeTime: 400,
   });
 
+  // Send wake-up ping to backend on app load
+  // This preemptively starts backend initialization to reduce cold start delays
+  useEffect(() => {
+    wakeupService.sendWakeupPing();
+  }, []); // Run once on mount
+
+  // Manage keep-alive service lifecycle
+  // Stop the service when component unmounts to clean up resources
+  useEffect(() => {
+    return () => {
+      keepAliveService.stop();
+    };
+  }, []); // Run cleanup on unmount
+
   // Keyboard navigation for accessibility
   useEffect(() => {
     if (!document) return;
@@ -280,7 +304,7 @@ function App() {
               ctx.font = `${fontStyle} ${fontWeight} ${textElement.fontSize}px ${textElement.fontFamily}`;
               ctx.fillStyle = textElement.color;
               ctx.textBaseline = 'top';
-              ctx.textAlign = textElement.align || 'left';
+              ctx.textAlign = 'left';
 
               const lines = textElement.text.split('\n');
               lines.forEach((line: string, index: number) => {
@@ -388,10 +412,12 @@ function App() {
 
       <main className="App-main" role="main" aria-label="Document editor workspace">
         {!document ? (
-          <DocumentUpload 
-            onUploadComplete={handleUploadComplete}
-            onError={handleUploadError}
-          />
+          <Suspense fallback={<LoadingSpinner size="large" message="Loading upload interface..." overlay={false} />}>
+            <DocumentUpload 
+              onUploadComplete={handleUploadComplete}
+              onError={handleUploadError}
+            />
+          </Suspense>
         ) : (
           <div className="editor-container" role="application" aria-label="PDF document editor">
             <PageThumbnails
@@ -408,26 +434,28 @@ function App() {
                     <p>Loading page {currentPageNumber}...</p>
                   </div>
                 ) : currentPageImage ? (
-                  <CanvasEditor 
-                    key={`page-${currentPageNumber}`}
-                    page={document.pages[currentPageNumber - 1]}
-                    onPageModified={(modifiedPage) => {
-                      // Update the page in the document
-                      const updatedPages = document.pages.map(p => 
-                        p.pageNumber === modifiedPage.pageNumber ? modifiedPage : p
-                      );
-                      setDocument({
-                        ...document,
-                        pages: updatedPages,
-                      });
-                    }}
-                    onExport={handleExportClick}
-                    isExporting={isExporting}
-                    hasDocument={!!document}
-                    onGetFlattenedImage={handleGetFlattenedImage}
-                    savePageState={savePageState}
-                    loadPageState={loadPageState}
-                  />
+                  <Suspense fallback={<LoadingSpinner size="large" message="Loading canvas editor..." overlay={false} />}>
+                    <CanvasEditor 
+                      key={`page-${currentPageNumber}`}
+                      page={document.pages[currentPageNumber - 1]}
+                      onPageModified={(modifiedPage) => {
+                        // Update the page in the document
+                        const updatedPages = document.pages.map(p => 
+                          p.pageNumber === modifiedPage.pageNumber ? modifiedPage : p
+                        );
+                        setDocument({
+                          ...document,
+                          pages: updatedPages,
+                        });
+                      }}
+                      onExport={handleExportClick}
+                      isExporting={isExporting}
+                      hasDocument={!!document}
+                      onGetFlattenedImage={handleGetFlattenedImage}
+                      savePageState={savePageState}
+                      loadPageState={loadPageState}
+                    />
+                  </Suspense>
                 ) : (
                   <div className="editor-placeholder">
                     <h2>Select a page to begin editing</h2>
@@ -473,12 +501,19 @@ function App() {
         />
       )}
 
-      <ExportOptionsModal
-        isOpen={showExportModal}
-        onClose={() => setShowExportModal(false)}
-        onExportNormal={() => handleExport(false)}
-        onExportCompressed={() => handleExport(true)}
-        isExporting={isExporting}
+      <Suspense fallback={null}>
+        <ExportOptionsModal
+          isOpen={showExportModal}
+          onClose={() => setShowExportModal(false)}
+          onExportNormal={() => handleExport(false)}
+          onExportCompressed={() => handleExport(true)}
+          isExporting={isExporting}
+        />
+      </Suspense>
+
+      <FeedbackButton
+        feedbackEmail={import.meta.env.VITE_FEEDBACK_EMAIL || 'feedback@scanscribe.app'}
+        feedbackFormUrl={import.meta.env.VITE_FEEDBACK_FORM_URL}
       />
     </div>
   );

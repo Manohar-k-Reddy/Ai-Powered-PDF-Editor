@@ -5,6 +5,8 @@ import { ToolType, TextFormatting, InpaintingOperation, InpaintedPatch } from '.
 import { CANVAS_CONSTRAINTS, ERROR_MESSAGES } from '../utils/constants';
 import { throttle } from '../utils/performance';
 import { useHistory } from '../hooks/useHistory';
+import { documentAnalyzer } from '../services/documentAnalyzer';
+import { RealisticText } from './RealisticText';
 import Toolbar from './Toolbar';
 import Toast from './Toast';
 import LoadingSpinner from './LoadingSpinner';
@@ -92,7 +94,7 @@ interface CanvasEditorProps {
 
 const CanvasEditor = ({
   page,
-  onPageModified,
+  onPageModified: _onPageModified,
   onExport,
   isExporting = false,
   hasDocument = false,
@@ -109,7 +111,7 @@ const CanvasEditor = ({
   const [checkerboardPattern, setCheckerboardPattern] = useState<HTMLCanvasElement | null>(null);
 
   // Editor state
-  const [currentTool, setCurrentTool] = useState<ToolType>('erase');
+  const [currentTool, setCurrentTool] = useState<ToolType>('hand');
   const [brushSize, setBrushSize] = useState(20);
   const [strokes, setStrokes] = useState<Stroke[]>([]);
   const [isDrawing, setIsDrawing] = useState(false);
@@ -131,11 +133,13 @@ const CanvasEditor = ({
   const [textFormatting, setTextFormatting] = useState<TextFormatting>({
     fontFamily: "'Caveat', cursive",
     fontSize: 72 * 3, // Scaled for high-res PDF canvas (300 DPI)
-    color: '#000000',
+    color: '#2a2e34', // Default dark gray
     fontWeight: 'normal',
     fontStyle: 'normal',
     textDecoration: 'none',
-    align: 'left',
+    opacity: 0.9,
+    blurRadius: 0.35,
+    realisticMode: true, // Auto mode by default
   });
   const transformerRef = useRef<any>(null);
   const textRefs = useRef<Map<string, any>>(new Map());
@@ -161,6 +165,19 @@ const CanvasEditor = ({
     const pattern = createCheckerboardPattern();
     setCheckerboardPattern(pattern);
   }, []);
+
+  // Update text formatting when page.isScanned changes
+  useEffect(() => {
+    // Load mode preference from localStorage
+    const savedMode = localStorage.getItem('scanscribe_realistic_mode');
+    const realisticMode = savedMode !== 'manual'; // Default to auto
+
+    setTextFormatting(prev => ({
+      ...prev,
+      color: page.isScanned ? '#2a2e34' : '#000000',
+      realisticMode,
+    }));
+  }, [page.isScanned]);
 
   // Load page image and restore state if available
   useEffect(() => {
@@ -508,7 +525,7 @@ const CanvasEditor = ({
     setZoom(newZoom);
   };
 
-  const isDraggable = zoom > 1 && currentTool !== 'erase' && currentTool !== 'text';
+  const isDraggable = currentTool === 'hand' || (zoom > 1 && currentTool !== 'erase' && currentTool !== 'text');
 
   // Mouse event handlers for drawing
   const handleMouseDown = (e: any) => {
@@ -541,7 +558,9 @@ const CanvasEditor = ({
         fontWeight: textFormatting.fontWeight || 'normal',
         fontStyle: textFormatting.fontStyle || 'normal',
         textDecoration: textFormatting.textDecoration || 'none',
-        align: textFormatting.align || 'left',
+        opacity: textFormatting.opacity,
+        blurRadius: textFormatting.blurRadius,
+        realisticMode: textFormatting.realisticMode,
       };
 
       const updatedElements = [...textElements, newTextElement];
@@ -788,36 +807,174 @@ const CanvasEditor = ({
     });
   };
 
+  // Apply text alignment positioning logic
+  const applyTextAlignment = (textId: string, alignment: 'left' | 'center' | 'right') => {
+    const textNode = textRefs.current.get(textId);
+    if (!textNode) return;
+
+    const textElement = textElements.find(t => t.id === textId);
+    if (!textElement) return;
+
+    // Get text width using Konva's getWidth() method
+    const textWidth = textNode.getWidth();
+    const currentAlign = textElement.align || 'left';
+    let currentX = textElement.x;
+
+    // First, reverse the current alignment to get the "left-aligned" x position
+    switch (currentAlign) {
+      case 'left':
+        // Already at left position, no adjustment needed
+        break;
+      case 'center':
+        // Current x is centered, so add back half width to get left position
+        currentX = currentX + textWidth / 2;
+        break;
+      case 'right':
+        // Current x is right-aligned, so add back full width to get left position
+        currentX = currentX + textWidth;
+        break;
+    }
+
+    // Now apply the new alignment from the left position
+    let newX = currentX;
+    switch (alignment) {
+      case 'left':
+        // No adjustment needed for left alignment
+        newX = currentX;
+        break;
+      case 'center':
+        // Center: x - width/2
+        newX = currentX - textWidth / 2;
+        break;
+      case 'right':
+        // Right: x - width
+        newX = currentX - textWidth;
+        break;
+    }
+
+    // Update text element with new alignment and position
+    const updatedElements = textElements.map(t =>
+      t.id === textId ? {
+        ...t,
+        align: alignment,
+        x: newX,
+      } : t
+    );
+    setTextElements(updatedElements);
+
+    // Update the text node's align property
+    textNode.align(alignment);
+    
+    // Call batchDraw() to re-render
+    textNode.getLayer()?.batchDraw();
+
+    return updatedElements;
+  };
+
+  const handleAutoMatch = () => {
+    if (!pageImage) return;
+
+    try {
+      // Analyze the document
+      const analysis = documentAnalyzer.analyzeDocument(pageImage);
+
+      // Apply detected settings to text formatting
+      const newFormatting: Partial<TextFormatting> = {
+        color: analysis.averageTextColor,
+        opacity: analysis.recommendedOpacity,
+        blurRadius: analysis.recommendedBlurRadius,
+        realisticMode: true,
+      };
+
+      setTextFormatting(prev => ({ ...prev, ...newFormatting }));
+
+      // Apply to selected text if any
+      if (selectedTextId) {
+        const updatedElements = textElements.map(t =>
+          t.id === selectedTextId ? {
+            ...t,
+            color: analysis.averageTextColor,
+            opacity: analysis.recommendedOpacity,
+            blurRadius: analysis.recommendedBlurRadius,
+            realisticMode: true,
+          } : t
+        );
+        setTextElements(updatedElements);
+
+        // Add to history
+        addHistoryEntry('format', {
+          textId: selectedTextId,
+          oldFormatting: textElements.find(t => t.id === selectedTextId),
+          newFormatting,
+          snapshot: {
+            strokes: strokes,
+            textElements: updatedElements,
+          },
+        });
+      }
+
+      console.log('[AutoMatch] Applied settings:', analysis);
+    } catch (error) {
+      console.error('[AutoMatch] Failed to analyze document:', error);
+      setErrorMessage('Failed to analyze document. Using default settings.');
+      setTimeout(() => setErrorMessage(null), 3000);
+    }
+  };
+
   const handleTextFormattingChange = (formatting: Partial<TextFormatting>) => {
     const newFormatting = { ...textFormatting, ...formatting };
     setTextFormatting(newFormatting);
 
+    // Save mode preference to localStorage
+    if (formatting.realisticMode !== undefined) {
+      localStorage.setItem('scanscribe_realistic_mode', formatting.realisticMode ? 'auto' : 'manual');
+    }
+
     // Apply to selected text if any
     if (selectedTextId) {
-      const updatedElements = textElements.map(t =>
-        t.id === selectedTextId ? {
-          ...t,
-          fontFamily: formatting.fontFamily ?? t.fontFamily,
-          fontSize: formatting.fontSize ?? t.fontSize,
-          color: formatting.color ?? t.color,
-          fontWeight: formatting.fontWeight ?? t.fontWeight,
-          fontStyle: formatting.fontStyle ?? t.fontStyle,
-          textDecoration: formatting.textDecoration ?? t.textDecoration,
-          align: formatting.align ?? t.align,
-        } : t
-      );
-      setTextElements(updatedElements);
+      // If alignment is being changed, apply positioning logic
+      if (formatting.align) {
+        const updatedElements = applyTextAlignment(selectedTextId, formatting.align);
+        
+        // Add to history
+        addHistoryEntry('format', {
+          textId: selectedTextId,
+          oldFormatting: textElements.find(t => t.id === selectedTextId),
+          newFormatting: formatting,
+          snapshot: {
+            strokes: strokes,
+            textElements: updatedElements,
+          },
+        });
+      } else {
+        // Apply other formatting changes
+        const updatedElements = textElements.map(t =>
+          t.id === selectedTextId ? {
+            ...t,
+            fontFamily: formatting.fontFamily ?? t.fontFamily,
+            fontSize: formatting.fontSize ?? t.fontSize,
+            color: formatting.color ?? t.color,
+            fontWeight: formatting.fontWeight ?? t.fontWeight,
+            fontStyle: formatting.fontStyle ?? t.fontStyle,
+            textDecoration: formatting.textDecoration ?? t.textDecoration,
+            opacity: formatting.opacity ?? t.opacity,
+            blurRadius: formatting.blurRadius ?? t.blurRadius,
+            realisticMode: formatting.realisticMode ?? t.realisticMode,
+          } : t
+        );
+        setTextElements(updatedElements);
 
-      // Add to history
-      addHistoryEntry('format', {
-        textId: selectedTextId,
-        oldFormatting: textElements.find(t => t.id === selectedTextId),
-        newFormatting: formatting,
-        snapshot: {
-          strokes: strokes,
-          textElements: updatedElements,
-        },
-      });
+        // Add to history
+        addHistoryEntry('format', {
+          textId: selectedTextId,
+          oldFormatting: textElements.find(t => t.id === selectedTextId),
+          newFormatting: formatting,
+          snapshot: {
+            strokes: strokes,
+            textElements: updatedElements,
+          },
+        });
+      }
     }
   };
 
@@ -1082,13 +1239,26 @@ const CanvasEditor = ({
       ctx.translate(textElement.x, textElement.y);
       ctx.rotate((textElement.rotation * Math.PI) / 180);
 
+      // For scanned documents, apply multiply blend mode and blur
+      if (page.isScanned) {
+        ctx.globalCompositeOperation = 'multiply';
+        ctx.globalAlpha = textElement.opacity !== undefined ? textElement.opacity : 0.9;
+        
+        // Apply blur using shadow blur (canvas doesn't have direct blur filter)
+        const blurRadius = textElement.blurRadius !== undefined ? textElement.blurRadius : 0.35;
+        if (blurRadius > 0) {
+          ctx.shadowBlur = blurRadius * 2; // Multiply by 2 for visible effect
+          ctx.shadowColor = textElement.color;
+        }
+      }
+
       // Set text properties with formatting
       const fontStyle = textElement.fontStyle || 'normal';
       const fontWeight = textElement.fontWeight || 'normal';
       ctx.font = `${fontStyle} ${fontWeight} ${textElement.fontSize}px ${textElement.fontFamily}`;
       ctx.fillStyle = textElement.color;
       ctx.textBaseline = 'top';
-      ctx.textAlign = textElement.align || 'left';
+      ctx.textAlign = 'left';
 
       // Handle multi-line text
       const lines = textElement.text.split('\n');
@@ -1164,7 +1334,12 @@ const CanvasEditor = ({
           onTouchStart={handleTouchStart}
           onTouchMove={handleTouchMove}
           onTouchEnd={handleTouchEnd}
-          style={{ cursor: currentTool === 'erase' ? 'none' : currentTool === 'text' ? 'text' : 'default' }}
+          style={{ 
+            cursor: currentTool === 'erase' ? 'none' : 
+                   currentTool === 'text' ? 'text' : 
+                   currentTool === 'hand' ? 'grab' : 
+                   'default' 
+          }}
         >
           {/* Layer 1: Base Image Layer (Original - Never Changes) */}
           <Layer name="baseImage" listening={false} ref={baseImageLayerRef}>
@@ -1222,67 +1397,164 @@ const CanvasEditor = ({
 
           {/* Layer 4: Text Layer */}
           <Layer name="text">
-            {textElements.map((textElement) => (
-              <Text
-                key={textElement.id}
-                ref={(node) => {
-                  if (node) {
-                    textRefs.current.set(textElement.id, node);
-                  } else {
-                    textRefs.current.delete(textElement.id);
-                  }
-                }}
-                id={textElement.id}
-                text={textElement.text || (editingTextId === textElement.id ? '|' : 'Type here...')}
-                x={textElement.x}
-                y={textElement.y}
-                fontSize={textElement.fontSize}
-                fontFamily={textElement.fontFamily}
-                fill={textElement.color}
-                rotation={textElement.rotation}
-                fontStyle={`${textElement.fontStyle || 'normal'} ${textElement.fontWeight || 'normal'}`}
-                textDecoration={textElement.textDecoration || 'none'}
-                align={textElement.align || 'left'}
-                width={pageImage ? pageImage.width * 0.8 : undefined}
-                draggable={currentTool === 'text' && selectedTextId === textElement.id && editingTextId !== textElement.id}
-                onClick={() => handleTextClick(textElement.id)}
-                onDblClick={() => handleTextDoubleClick(textElement.id)}
-                onTap={() => handleTextClick(textElement.id)}
-                onDblTap={() => handleTextDoubleClick(textElement.id)}
-                onDragEnd={(e) => {
-                  handleTextDragEnd(textElement.id, e.target.x(), e.target.y());
-                }}
-                onTransformEnd={(e) => {
-                  const node = e.target;
-                  const scaleX = node.scaleX();
-                  const scaleY = node.scaleY();
+            {textElements.map((textElement) => {
+              // Use RealisticText component for scanned documents with character-level variations
+              if (page.isScanned && textElement.realisticMode) {
+                return (
+                  <RealisticText
+                    key={textElement.id}
+                    textElement={textElement}
+                    isSelected={selectedTextId === textElement.id}
+                    isEditing={editingTextId === textElement.id}
+                    onTextRef={(id, node) => {
+                      if (node) {
+                        textRefs.current.set(id, node);
+                      } else {
+                        textRefs.current.delete(id);
+                      }
+                    }}
+                    onClick={() => handleTextClick(textElement.id)}
+                    onDblClick={() => handleTextDoubleClick(textElement.id)}
+                    onDragEnd={(x, y) => handleTextDragEnd(textElement.id, x, y)}
+                    onTransformEnd={(attrs) => handleTextTransform(textElement.id, attrs)}
+                    draggable={currentTool === 'text' && selectedTextId === textElement.id && editingTextId !== textElement.id}
+                  />
+                );
+              }
+              
+              // Fallback: Simple rendering for scanned documents in manual mode
+              if (page.isScanned) {
+                const blurAmount = (textElement.blurRadius !== undefined ? textElement.blurRadius : 0.4) * textElement.fontSize;
+                
+                return (
+                  <Text
+                    key={textElement.id}
+                    ref={(node) => {
+                      if (node) {
+                        textRefs.current.set(textElement.id, node);
+                        node.shadowForStrokeEnabled(false);
+                        node.cache({ pixelRatio: 2 });
+                        node.getLayer()?.batchDraw();
+                      } else {
+                        textRefs.current.delete(textElement.id);
+                      }
+                    }}
+                    id={textElement.id}
+                    text={textElement.text || (editingTextId === textElement.id ? '|' : 'Type here...')}
+                    x={textElement.x}
+                    y={textElement.y}
+                    fontSize={textElement.fontSize}
+                    fontFamily={textElement.fontFamily}
+                    fill={textElement.color}
+                    rotation={textElement.rotation}
+                    fontStyle={`${textElement.fontStyle || 'normal'} ${textElement.fontWeight || 'normal'}`}
+                    textDecoration={textElement.textDecoration || 'none'}
+                    align={textElement.align || 'left'}
+                    opacity={textElement.opacity !== undefined ? textElement.opacity : 0.95}
+                    shadowColor={textElement.color}
+                    shadowBlur={blurAmount}
+                    shadowOpacity={0.3}
+                    shadowOffset={{ x: 0, y: 0 }}
+                    stroke={selectedTextId === textElement.id && editingTextId !== textElement.id ? '#4299e1' : 'transparent'}
+                    strokeWidth={2}
+                    draggable={currentTool === 'text' && selectedTextId === textElement.id && editingTextId !== textElement.id}
+                    onClick={() => handleTextClick(textElement.id)}
+                    onDblClick={() => handleTextDoubleClick(textElement.id)}
+                    onTap={() => handleTextClick(textElement.id)}
+                    onDblTap={() => handleTextDoubleClick(textElement.id)}
+                    onDragEnd={(e) => {
+                      handleTextDragEnd(textElement.id, e.target.x(), e.target.y());
+                    }}
+                    onTransformEnd={(e) => {
+                      const node = e.target;
+                      const scaleX = node.scaleX();
+                      const scaleY = node.scaleY();
+                      const newRotation = node.rotation();
+                      node.scaleX(1);
+                      node.scaleY(1);
+                      handleTextTransform(textElement.id, {
+                        x: node.x(),
+                        y: node.y(),
+                        rotation: newRotation,
+                        fontSize: Math.max(8, textElement.fontSize * Math.max(scaleX, scaleY)),
+                      });
+                    }}
+                  />
+                );
+              }
 
-                  // Reset scale and apply to fontSize
-                  node.scaleX(1);
-                  node.scaleY(1);
+              // For normal PDFs, render Text directly without Group
+              return (
+                <Text
+                  key={textElement.id}
+                  ref={(node) => {
+                    if (node) {
+                      textRefs.current.set(textElement.id, node);
+                    } else {
+                      textRefs.current.delete(textElement.id);
+                    }
+                  }}
+                  id={textElement.id}
+                  text={textElement.text || (editingTextId === textElement.id ? '|' : 'Type here...')}
+                  x={textElement.x}
+                  y={textElement.y}
+                  fontSize={textElement.fontSize}
+                  fontFamily={textElement.fontFamily}
+                  fill={textElement.color}
+                  rotation={textElement.rotation}
+                  fontStyle={`${textElement.fontStyle || 'normal'} ${textElement.fontWeight || 'normal'}`}
+                  textDecoration={textElement.textDecoration || 'none'}
+                  align={textElement.align || 'left'}
+                  stroke={selectedTextId === textElement.id && editingTextId !== textElement.id ? '#4299e1' : 'transparent'}
+                  strokeWidth={2}
+                  draggable={currentTool === 'text' && selectedTextId === textElement.id && editingTextId !== textElement.id}
+                  onClick={() => handleTextClick(textElement.id)}
+                  onDblClick={() => handleTextDoubleClick(textElement.id)}
+                  onTap={() => handleTextClick(textElement.id)}
+                  onDblTap={() => handleTextDoubleClick(textElement.id)}
+                  onDragEnd={(e) => {
+                    handleTextDragEnd(textElement.id, e.target.x(), e.target.y());
+                  }}
+                  onTransformEnd={(e) => {
+                    const node = e.target;
+                    const scaleX = node.scaleX();
+                    const scaleY = node.scaleY();
+                    const newRotation = node.rotation();
 
-                  handleTextTransform(textElement.id, {
-                    x: node.x(),
-                    y: node.y(),
-                    rotation: node.rotation(),
-                    fontSize: Math.max(8, textElement.fontSize * Math.max(scaleX, scaleY)),
-                  });
-                }}
-                opacity={textElement.text || editingTextId === textElement.id ? 1 : 0.5}
-              />
-            ))}
-            {selectedTextId && currentTool === 'text' && (
+                    // Reset scale and apply to fontSize
+                    node.scaleX(1);
+                    node.scaleY(1);
+
+                    handleTextTransform(textElement.id, {
+                      x: node.x(),
+                      y: node.y(),
+                      rotation: newRotation,
+                      fontSize: Math.max(8, textElement.fontSize * Math.max(scaleX, scaleY)),
+                    });
+                  }}
+                  opacity={textElement.text || editingTextId === textElement.id ? 1 : 0.5}
+                />
+              );
+            })}
+            {selectedTextId && currentTool === 'text' && editingTextId !== selectedTextId && (
               <Transformer
                 ref={transformerRef}
                 boundBoxFunc={(oldBox, newBox) => {
                   // Limit resize
-                  if (newBox.width < 20 || newBox.height < 20) {
+                  if (newBox.width < 50 || newBox.height < 30) {
                     return oldBox;
                   }
                   return newBox;
                 }}
-                enabledAnchors={['top-left', 'top-right', 'bottom-left', 'bottom-right']}
+                enabledAnchors={['top-left', 'top-right', 'bottom-left', 'bottom-right', 'middle-left', 'middle-right']}
                 rotateEnabled={true}
+                rotateAnchorOffset={30}
+                borderStroke="#4299e1"
+                borderStrokeWidth={2}
+                anchorFill="#4299e1"
+                anchorStroke="#ffffff"
+                anchorSize={8}
+                anchorCornerRadius={4}
               />
             )}
           </Layer>
@@ -1348,6 +1620,8 @@ const CanvasEditor = ({
         selectedTextId={selectedTextId}
         onDeleteText={handleDeleteText}
         selectedTextFormatting={selectedTextId ? textElements.find(t => t.id === selectedTextId) : undefined}
+        onAutoMatch={handleAutoMatch}
+        isScanned={page.isScanned || false}
       />
     </div>
   );

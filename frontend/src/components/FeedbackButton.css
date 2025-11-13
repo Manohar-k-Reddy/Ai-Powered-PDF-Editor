@@ -1,0 +1,165 @@
+.feedback-button {
+  position: fixed;
+  bottom: 20px;
+  right: 20px;
+  z-index: 900;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background-color: #3b82f6;
+  color: white;
+  border: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 12px rgba(59, 130, 246, 0.4);
+  transition: all 0.3s ease;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.feedback-button:hover {
+  transform: scale(1.1);
+  box-shadow: 0 6px 16px rgba(59, 130, 246, 0.5);
+  background-color: #2563eb;
+}
+
+.feedback-button:active {
+  transform: scale(1.05);
+}
+
+.feedback-button:focus {
+  outline: 2px solid #3b82f6;
+  outline-offset: 4px;
+}
+
+.feedback-button:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.feedback-icon {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+}
+
+.feedback-tooltip {
+  position: absolute;
+  right: 100%;
+  top: 50%;
+  transform: translateY(-50%);
+  margin-right: 12px;
+  padding: 8px 12px;
+  background-color: #1f2937;
+  color: white;
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+  border-radius: 6px;
+  pointer-events: none;
+  animation: tooltipFadeIn 0.2s ease-out;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+}
+
+.feedback-tooltip::after {
+  content: '';
+  position: absolute;
+  left: 100%;
+  top: 50%;
+  transform: translateY(-50%);
+  border: 6px solid transparent;
+  border-left-color: #1f2937;
+}
+
+@keyframes tooltipFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(-50%) translateX(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(-50%) translateX(0);
+  }
+}
+
+/* Responsive design for mobile */
+@media (max-width: 767px) {
+  .feedback-button {
+    width: 48px;
+    height: 48px;
+    bottom: 16px;
+    right: 16px;
+    /* Ensure minimum touch target size */
+    min-width: 48px;
+    min-height: 48px;
+  }
+
+  .feedback-icon {
+    width: 20px;
+    height: 20px;
+  }
+
+  .feedback-tooltip {
+    font-size: 12px;
+    padding: 6px 10px;
+    margin-right: 10px;
+  }
+
+  .feedback-tooltip::after {
+    border-width: 5px;
+  }
+}
+
+@media (min-width: 768px) and (max-width: 1023px) {
+  .feedback-button {
+    width: 52px;
+    height: 52px;
+    bottom: 18px;
+    right: 18px;
+  }
+
+  .feedback-icon {
+    width: 22px;
+    height: 22px;
+  }
+}
+
+/* Accessibility improvements */
+@media (prefers-reduced-motion: reduce) {
+  .feedback-button {
+    transition: none;
+  }
+
+  .feedback-button:hover {
+    transform: none;
+  }
+
+  .feedback-tooltip {
+    animation: none;
+  }
+}
+
+/* High contrast mode support */
+@media (prefers-contrast: high) {
+  .feedback-button {
+    border: 2px solid currentColor;
+  }
+
+  .feedback-button:focus {
+    outline-width: 3px;
+  }
+}
+
+/* Dark mode support */
+@media (prefers-color-scheme: dark) {
+  .feedback-button {
+    background-color: #2563eb;
+    box-shadow: 0 4px 12px rgba(37, 99, 235, 0.5);
+  }
+
+  .feedback-button:hover {
+    background-color: #1d4ed8;
+    box-shadow: 0 6px 16px rgba(37, 99, 235, 0.6);
+  }
+}

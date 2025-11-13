@@ -281,13 +281,14 @@ async def process_image(
         max_width=150
     )
     
-    # Create PageInfo
+    # Create PageInfo (images uploaded directly are not scanned documents)
     page_info = PageInfo(
         page_number=1,
         image_url=f"/api/pages/{document_id}/1",
         thumbnail_url=f"/api/thumbnails/{document_id}/1",
         width=width,
-        height=height
+        height=height,
+        is_scanned=False
     )
     
     logger.info(f"Processed image: {width}x{height}px")

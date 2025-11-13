@@ -35,10 +35,10 @@
 }
 
 /* Mobile-first: Stack vertically on small screens */
-/* Left sidebar for page thumbnails */
+/* Top horizontal page thumbnails for mobile */
 .page-thumbnails {
   width: 100%;
-  height: 60px;
+  height: 100px;
   flex-shrink: 0;
   background-color: var(--bg-sidebar);
   border-bottom: 2px solid var(--border-color);
@@ -47,6 +47,12 @@
   order: 1;
   overflow-x: auto;
   overflow-y: hidden;
+  /* Smooth scrolling on mobile */
+  -webkit-overflow-scrolling: touch;
+  scroll-behavior: smooth;
+  display: flex;
+  align-items: center;
+  padding: 0.5rem;
 }
 
 /* Center canvas area - flexible */
@@ -56,11 +62,13 @@
   flex-direction: column;
   overflow: hidden;
   min-width: 0;
+  min-height: 0;
   background-color: var(--bg-canvas);
   order: 2;
+  position: relative;
 }
 
-/* Bottom toolbar for mobile */
+/* Toolbar is positioned fixed on mobile (controlled by Toolbar.css) */
 .toolbar {
   width: 100%;
   height: auto;
@@ -69,7 +77,7 @@
   background-color: var(--bg-sidebar);
   border-top: 2px solid var(--border-color);
   box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.1);
-  z-index: 20;
+  z-index: 25;
   order: 3;
   overflow-y: auto;
   transition: transform 0.3s ease-in-out;
@@ -326,17 +334,44 @@ body {
 /* Landscape mode adjustments for mobile */
 @media (max-width: 767px) and (orientation: landscape) {
   .page-thumbnails {
-    height: 50px;
+    height: 80px;
   }
 
   .toolbar {
-    max-height: 40vh;
+    max-height: 55vh;
+  }
+
+  .toolbar.open {
+    max-height: 55vh;
   }
 
   .page-indicator {
     top: 0.5rem;
     padding: 0.375rem 0.75rem;
     font-size: 0.75rem;
+  }
+}
+
+/* Ensure canvas editor takes full available space on mobile */
+@media (max-width: 767px) {
+  .editor-container {
+    height: 100%;
+    overflow: hidden;
+  }
+
+  .editor-canvas-area {
+    height: 100%;
+    width: 100%;
+    flex: 1;
+    min-height: 0;
+  }
+
+  /* Adjust for fixed toolbar on mobile */
+  .editor-content {
+    padding-bottom: 0;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
   }
 }
 

@@ -1,4 +1,10 @@
-import axios from 'axios';
+import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios';
+import { isRetryableError, calculateBackoffDelay, sleep, DEFAULT_RETRY_CONFIG } from './retry';
+
+// Extend Axios config to include retry count
+interface RetryableAxiosRequestConfig extends InternalAxiosRequestConfig {
+  __retryCount?: number;
+}
 
 // Create Axios instance with base URL configuration
 const api = axios.create({
@@ -19,12 +25,14 @@ api.interceptors.request.use(
   }
 );
 
-// Response interceptor for error handling
+// Response interceptor with retry logic
 api.interceptors.response.use(
   (response) => {
     return response;
   },
-  (error) => {
+  async (error: AxiosError) => {
+    const config = error.config as RetryableAxiosRequestConfig;
+    
     // Handle common errors
     if (error.response) {
       // Server responded with error status
@@ -36,7 +44,37 @@ api.interceptors.response.use(
       // Something else happened
       console.error('Error:', error.message);
     }
-    return Promise.reject(error);
+    
+    // Check if we should retry
+    if (!config || !isRetryableError(error, DEFAULT_RETRY_CONFIG)) {
+      return Promise.reject(error);
+    }
+    
+    // Initialize retry count if not present
+    config.__retryCount = config.__retryCount || 0;
+    
+    // Check if we've exceeded max retries
+    if (config.__retryCount >= DEFAULT_RETRY_CONFIG.maxRetries) {
+      console.error(`Max retries (${DEFAULT_RETRY_CONFIG.maxRetries}) exceeded for ${config.url}`);
+      return Promise.reject(error);
+    }
+    
+    // Increment retry count
+    config.__retryCount += 1;
+    
+    // Calculate delay
+    const delay = calculateBackoffDelay(config.__retryCount - 1, DEFAULT_RETRY_CONFIG);
+    
+    console.warn(
+      `Request to ${config.url} failed (attempt ${config.__retryCount}/${DEFAULT_RETRY_CONFIG.maxRetries + 1}). ` +
+      `Retrying in ${delay}ms...`
+    );
+    
+    // Wait before retrying
+    await sleep(delay);
+    
+    // Retry the request
+    return api.request(config);
   }
 );
 
