@@ -2,94 +2,77 @@
 
 ## Introduction
 
-ScanScribe V1.5 represents a significant evolution of the MVP, focusing on three core pillars: **visual realism** (making user-added text indistinguishable from scanned documents), **professional features** (text formatting controls users expect), and **aggressive cost optimization** (staying within free tiers through intelligent scaling and resource management). Additionally, this version incorporates critical security hardening to protect against common web application vulnerabilities.
+ScanScribe V1.5 focuses on production readiness with four core objectives: **Storage Migration** (Azure Blob Storage with lifecycle management), **Cost Optimization** (scale-to-zero, log sampling, GHCR), **Security & Performance** (optimized rate limiting, proper CORS, direct uploads), and **Testing** (comprehensive end-to-end tests). This version ensures the application is secure, scalable, and cost-effective for production deployment.
+
+**Production URLs:**
+- Frontend: https://scanscribe.vercel.app / https://scanscribe.app
+- Backend: https://scanscribe-container.gentlehill-d5a78030.southindia.azurecontainerapps.io
+
+**Azure Blob Storage Configuration:**
+- Storage Account: `scanscribestorage`
+- Container: `sessions`
+- Blob Path Format: `sessions/{session_id}/{filename}`
+- Connection String: Set via `AZURE_STORAGE_CONNECTION_STRING` environment variable
 
 ## Glossary
 
-- **Canvas System**: The Konva.js-based rendering engine that displays PDF pages and manages text overlays
-- **Text Node**: A Konva.Text object representing user-added text on the canvas
-- **Digital Filter**: Visual effects applied to text nodes to simulate physical ink properties (blur, blend modes, color)
+- **Azure Blob Storage**: Cloud object storage service for storing session files and uploaded documents
+- **Blob Container**: Logical grouping of blobs in Azure Storage (visible in screenshot: blogs, exports, pages, pathes, sessions)
+- **Lifecycle Management**: Automated policy that deletes old blobs after specified time period
 - **Scale-to-Zero**: Azure Container Apps feature that reduces running instances to zero during inactivity
-- **Cold Start**: The initialization time required when a scaled-down backend container restarts
-- **Wake-up Ping**: A preemptive health check request sent to start backend initialization before user needs it
-- **Keep-Alive Ping**: Periodic health check requests that prevent the backend from scaling to zero during active use
-- **Lifecycle Management Rule**: Azure Blob Storage policy that automatically deletes old files based on age
+- **Cold Start**: Initialization time required when a scaled-down backend container restarts
+- **Wake-up Ping**: Preemptive health check request sent to start backend initialization before user needs it
 - **Log Sampling**: Recording only a percentage of log entries to reduce monitoring costs
-- **GHCR**: GitHub Container Registry, a free container image registry included with GitHub accounts
-- **Scanned Document**: A PDF created from physical paper scans, characterized by paper texture, grain, and imperfect ink
+- **GHCR**: GitHub Container Registry, free container image registry included with GitHub accounts
 - **Rate Limiting**: Restricting the number of API requests a client can make within a time window
-- **Input Validation**: Verifying that user-provided data meets expected format and security requirements
+- **CORS**: Security mechanism that controls which domains can access the API
+- **Direct Upload**: File upload that bypasses Vercel's 1MB body limit by sending directly to backend
 - **MIME Type Validation**: Checking file content headers to ensure uploaded files match their claimed type
-- **Content Security Policy (CSP)**: HTTP headers that restrict which resources a browser can load
 
 ## Requirements
 
-### Requirement 1: Realistic Text Rendering for Scanned Documents
+### Requirement 1: Azure Blob Storage Integration
 
-**User Story:** As a user editing a scanned document, I want my added text to look naturally aged and textured like the original document, so that the edits are visually seamless and undetectable.
-
-#### Acceptance Criteria
-
-1. WHEN a new Text Node is created on a Scanned Document, THE Canvas System SHALL set the default fill color to `#333333` (dark gray) instead of pure black
-2. WHEN a Text Node is rendered on a Scanned Document, THE Canvas System SHALL apply the `multiply` blend mode to the Text Node
-3. WHEN a Text Node with `multiply` blend mode is rendered, THE Canvas System SHALL allow the underlying paper texture to show through the text
-4. WHILE a Scanned Document is being edited, THE Canvas System SHALL apply a blur filter with radius between 0.3 and 0.4 pixels to all Text Nodes
-5. WHEN a blur filter is applied to a Text Node, THE Canvas System SHALL call the cache method on the Text Node to ensure filter rendering
-6. WHERE the document is a normal PDF (not scanned), THE Canvas System SHALL NOT apply digital filters to Text Nodes
-
-### Requirement 2: Professional Text Formatting Controls
-
-**User Story:** As a user adding text to documents, I want standard formatting options like bold, italic, and underline, so that I can match the original document's typography and create professional-looking edits.
+**User Story:** As a system administrator, I want session files stored in Azure Blob Storage with automatic cleanup, so that storage costs remain minimal and old files don't accumulate.
 
 #### Acceptance Criteria
 
-1. WHEN the user selects a Text Node, THE Canvas System SHALL display toggle buttons for Bold, Italic, and Underline formatting in the toolbar
-2. WHEN the user clicks the Bold toggle, THE Canvas System SHALL update the Text Node's fontStyle or fontFamily property to apply bold weight
-3. WHEN the user clicks the Italic toggle, THE Canvas System SHALL update the Text Node's fontStyle property to `italic`
-4. WHEN the user clicks the Underline toggle, THE Canvas System SHALL update the Text Node's textDecoration property to `underline`
-5. WHEN formatting is applied to a Text Node, THE Canvas System SHALL maintain the formatting when the node is deselected and reselected
+1. WHEN a user uploads a document, THE Backend SHALL store all session files in Azure Blob Storage container named `sessions`
+2. WHEN storing files, THE Backend SHALL use the blob path format `sessions/{session_id}/{filename}`
+3. WHEN a session is created, THE Backend SHALL use the connection string from environment variable `AZURE_STORAGE_CONNECTION_STRING`
+4. WHEN a blob is created, THE Backend SHALL set metadata including upload timestamp and original filename
+5. WHEN a lifecycle management policy is configured, THE Backend SHALL automatically delete blobs older than 48 hours from the `sessions/` prefix
 
-### Requirement 3: User Feedback Collection
+### Requirement 2: Optimized Rate Limiting
 
-**User Story:** As a product owner, I want users to easily provide feedback about the application, so that I can identify issues and prioritize improvements based on real user needs.
+**User Story:** As a system administrator, I want intelligent rate limiting that protects the API while allowing legitimate usage, so that the service remains available and secure.
 
 #### Acceptance Criteria
 
-1. WHEN the application loads, THE Canvas System SHALL display a Feedback button in the bottom-right corner of the viewport
-2. WHEN the user clicks the Feedback button, THE Canvas System SHALL open the user's default email client with a pre-filled subject line "ScanScribe Feedback"
-3. THE Feedback button SHALL remain visible and accessible on all pages of the application
-4. THE Feedback button SHALL NOT obstruct critical UI elements or canvas content
-5. WHERE a Google Form URL is configured, THE Canvas System SHALL open the form in a new browser tab instead of using mailto
+1. WHEN a client makes more than 500 requests to any endpoint within a 60-minute window, THE Backend SHALL return HTTP 429 (Too Many Requests)
+2. WHEN counting requests for rate limiting, THE Backend SHALL exclude health check endpoints (`/health`, `/ready`)
+3. WHEN counting requests for rate limiting, THE Backend SHALL exclude metrics endpoints (`/metrics`)
+4. WHEN counting requests for rate limiting, THE Backend SHALL exclude static asset requests and OPTIONS preflight requests
+5. WHEN a rate limit is exceeded, THE Backend SHALL log the client IP and request count
+6. WHEN the rate limit window expires, THE Backend SHALL reset the request count for that client
 
-### Requirement 4: Scale-to-Zero Cost Optimization
+### Requirement 7: Scale-to-Zero Cost Optimization
 
-**User Story:** As a product owner, I want the backend to automatically scale to zero during inactivity and intelligently wake up before users need it, so that I can eliminate hosting costs during idle periods while maintaining a responsive user experience.
+**User Story:** As a product owner, I want the backend to automatically scale to zero during inactivity and intelligently wake up before users need it, so that I can eliminate hosting costs during idle periods while maintaining responsive user experience.
 
 #### Acceptance Criteria
 
 1. WHEN the backend has no active requests for 10 minutes, THE Backend Infrastructure SHALL scale down to zero running instances
-2. WHEN the application first loads in a user's browser, THE Canvas System SHALL immediately send a GET request to the `/health` endpoint without waiting for a response
-3. WHEN the wake-up ping is sent, THE Canvas System SHALL NOT display loading indicators or block user interaction
-4. WHILE the application tab is visible in the browser, THE Canvas System SHALL send a GET request to the `/health` endpoint every 7 minutes
-5. WHEN the browser tab becomes hidden, THE Canvas System SHALL pause the keep-alive ping interval
-6. WHEN the browser tab becomes visible again, THE Canvas System SHALL resume the keep-alive ping interval
+2. WHEN the application first loads in a user's browser, THE Frontend SHALL immediately send a GET request to the `/health` endpoint without waiting for response
+3. WHEN the wake-up ping is sent, THE Frontend SHALL NOT display loading indicators or block user interaction
+4. WHILE the application tab is visible in the browser, THE Frontend SHALL send a GET request to the `/health` endpoint every 7 minutes
+5. WHEN the browser tab becomes hidden, THE Frontend SHALL pause the keep-alive ping interval
+6. WHEN the browser tab becomes visible again, THE Frontend SHALL resume the keep-alive ping interval
 7. THE Backend Infrastructure SHALL be configured with minReplicas set to 0 in Azure Container Apps
 
-### Requirement 5: Storage Cost Optimization
+### Requirement 8: Log Sampling for Cost Reduction
 
-**User Story:** As a product owner, I want temporary session files to be automatically deleted after 48 hours, so that storage costs remain within the Azure free tier limits without manual cleanup.
-
-#### Acceptance Criteria
-
-1. WHEN session files are created, THE Backend Infrastructure SHALL store them in Azure Blob Storage (not Azure Files)
-2. THE Backend Infrastructure SHALL have a Lifecycle Management rule configured on the Blob Storage container
-3. WHEN a blob in the `sessions/` prefix is older than 48 hours, THE Backend Infrastructure SHALL automatically delete the blob
-4. THE Lifecycle Management rule SHALL run daily to identify and delete expired blobs
-5. THE Backend Infrastructure SHALL maintain total storage usage below 5GB through automatic cleanup
-
-### Requirement 6: Monitoring Cost Optimization
-
-**User Story:** As a product owner, I want application logs to be sampled at 10% in production, so that monitoring costs stay within the Azure Monitor free tier while still capturing sufficient data for debugging.
+**User Story:** As a product owner, I want application logs to be sampled at 10% in production, so that monitoring costs stay within Azure Monitor free tier while still capturing sufficient data for debugging.
 
 #### Acceptance Criteria
 
@@ -99,7 +82,7 @@ ScanScribe V1.5 represents a significant evolution of the MVP, focusing on three
 4. THE Backend Infrastructure SHALL maintain monthly log ingestion below 5GB through sampling
 5. THE Backend Infrastructure SHALL preserve all error-level and critical-level logs regardless of sampling rate
 
-### Requirement 7: Container Registry Cost Elimination
+### Requirement 9: GitHub Container Registry Migration
 
 **User Story:** As a product owner, I want to use GitHub Container Registry instead of Azure Container Registry, so that I can eliminate the $5/month ACR cost while maintaining automated deployments.
 
@@ -111,85 +94,52 @@ ScanScribe V1.5 represents a significant evolution of the MVP, focusing on three
 4. WHEN Azure Container Apps deploys the backend, THE Deployment System SHALL pull the image from `ghcr.io` using a GitHub Personal Access Token with `read:packages` scope
 5. THE Deployment System SHALL NOT use Azure Container Registry for any image storage or retrieval operations
 
-### Requirement 8: API Security Hardening
+### Requirement 3: Direct File Upload (Bypass Vercel Limit)
 
-**User Story:** As a security-conscious product owner, I want the API to implement rate limiting, strict input validation, and secure CORS policies, so that the application is protected against common attacks like brute force, injection, and unauthorized access.
-
-#### Acceptance Criteria
-
-1. WHEN a client makes more than 100 requests to any endpoint within a 60-minute window, THE Backend Infrastructure SHALL return HTTP 429 (Too Many Requests) and reject subsequent requests
-2. WHEN a file upload request is received, THE Backend Infrastructure SHALL validate the file's MIME type matches the file extension
-3. WHEN a file upload request is received, THE Backend Infrastructure SHALL verify the file size does not exceed 100MB for PDFs
-4. WHEN user input is received in any API endpoint, THE Backend Infrastructure SHALL validate the input using Pydantic models with strict type checking
-5. WHEN the backend starts in production, THE Backend Infrastructure SHALL configure CORS to allow only the production frontend domain (no localhost URLs)
-6. WHEN the backend starts in development, THE Backend Infrastructure SHALL configure CORS to allow only localhost:5173 and localhost:3000
-7. THE Backend Infrastructure SHALL reject requests with `Access-Control-Allow-Origin: *` in production environment
-8. WHEN path parameters are received, THE Backend Infrastructure SHALL validate they contain only alphanumeric characters and hyphens to prevent path traversal attacks
-
-### Requirement 9: Frontend Security Hardening
-
-**User Story:** As a security-conscious product owner, I want the frontend to sanitize all user input and implement Content Security Policy headers, so that the application is protected against XSS attacks and malicious content injection.
+**User Story:** As a user, I want to upload large PDF files (up to 100MB) without errors, so that I can edit multi-page documents without file size restrictions.
 
 #### Acceptance Criteria
 
-1. WHEN user-provided text is rendered on the canvas, THE Canvas System SHALL treat the text as plain text without interpreting HTML or JavaScript
-2. WHEN the application loads, THE Canvas System SHALL set Content-Security-Policy headers that restrict script sources to the application domain
-3. WHEN a file is selected for upload, THE Canvas System SHALL validate the file extension is one of: `.pdf`, `.jpg`, `.jpeg`, `.png`
-4. WHEN a file is selected for upload, THE Canvas System SHALL validate the file size is less than 100MB before sending to the backend
-5. THE Canvas System SHALL display user-friendly error messages for validation failures without exposing system details
-6. WHEN API errors occur, THE Canvas System SHALL NOT display raw error messages that could reveal backend implementation details
+1. WHEN a user selects a file for upload, THE Frontend SHALL send the file directly to the backend API endpoint
+2. WHEN uploading a file, THE Frontend SHALL NOT proxy the request through Vercel's serverless functions
+3. WHEN a PDF file is uploaded, THE Backend SHALL accept files up to 100MB in size
+4. WHEN an image file (JPG/PNG) is uploaded, THE Backend SHALL accept files up to 10MB in size
+5. WHEN a file exceeds the size limit, THE Backend SHALL return HTTP 413 with a clear error message
 
-### Requirement 10: Session Security and Cleanup
+### Requirement 4: Production CORS Configuration
 
-**User Story:** As a security-conscious product owner, I want user sessions to have unique identifiers, automatic expiration, and secure cleanup, so that temporary files cannot be accessed by unauthorized users and storage is efficiently managed.
-
-#### Acceptance Criteria
-
-1. WHEN a user uploads a document, THE Backend Infrastructure SHALL generate a cryptographically secure random session ID using at least 32 bytes of entropy
-2. WHEN a session is created, THE Backend Infrastructure SHALL set an expiration timestamp of 2 hours from creation
-3. WHEN a request is made with an expired session ID, THE Backend Infrastructure SHALL return HTTP 410 (Gone) and delete associated files
-4. WHEN session files are stored, THE Backend Infrastructure SHALL use the session ID as a directory prefix to prevent path traversal
-5. THE Backend Infrastructure SHALL validate session IDs match the pattern `^[a-zA-Z0-9_-]{43,}$` before accessing files
-6. WHEN a session expires, THE Backend Infrastructure SHALL delete all associated files from blob storage within 5 minutes
-
-
-### Requirement 11: Security Headers and DDoS Protection
-
-**User Story:** As a security-conscious product owner, I want the API to implement comprehensive security headers and basic DDoS protection, so that the application is hardened against common web attacks and abuse.
+**User Story:** As a security administrator, I want strict CORS policies that only allow production domains, so that unauthorized websites cannot access the API.
 
 #### Acceptance Criteria
 
-1. WHEN the backend responds to any request, THE Backend Infrastructure SHALL include security headers: `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Strict-Transport-Security: max-age=31536000`
-2. WHEN the backend responds to any request, THE Backend Infrastructure SHALL include `X-XSS-Protection: 1; mode=block` header
-3. WHEN a client makes more than 10 concurrent requests, THE Backend Infrastructure SHALL queue additional requests to prevent resource exhaustion
-4. WHEN the backend detects suspicious patterns (e.g., rapid session creation, excessive failed requests), THE Backend Infrastructure SHALL log the activity for monitoring
-5. THE Backend Infrastructure SHALL implement request size limits: 100MB for file uploads, 1MB for JSON payloads
-6. WHEN the backend is deployed, THE Backend Infrastructure SHALL disable directory listing and error detail exposure in production
-7. THE Backend Infrastructure SHALL implement connection limits per IP address to prevent connection exhaustion attacks
+1. WHEN the backend runs in production environment, THE Backend SHALL only allow CORS requests from `https://scanscribe.vercel.app` and `https://scanscribe.app`
+2. WHEN the backend runs in development environment, THE Backend SHALL only allow CORS requests from `http://localhost:5173` and `http://localhost:3000`
+3. WHEN a request comes from an unauthorized origin, THE Backend SHALL return HTTP 403 (Forbidden)
+4. WHEN CORS is configured, THE Backend SHALL NOT use wildcard (`*`) origins in any environment
+5. WHEN the environment variable `ENVIRONMENT` is set to `production`, THE Backend SHALL validate that no localhost origins are configured
 
-### Requirement 12: IP Allowlist and Geo-Blocking (Optional Enhancement)
+### Requirement 5: Enhanced File Validation
 
-**User Story:** As a product owner concerned about targeted attacks, I want the ability to restrict access by IP address or geographic region, so that I can quickly respond to abuse from specific sources.
+**User Story:** As a security administrator, I want strict file validation that checks both file type and size, so that malicious files cannot be uploaded to the system.
 
 #### Acceptance Criteria
 
-1. WHERE IP allowlist is configured, THE Backend Infrastructure SHALL only accept requests from allowed IP addresses
-2. WHERE IP blocklist is configured, THE Backend Infrastructure SHALL reject requests from blocked IP addresses with HTTP 403
-3. WHERE geo-blocking is enabled, THE Backend Infrastructure SHALL reject requests from blocked countries based on IP geolocation
-4. THE Backend Infrastructure SHALL support environment variable configuration for allowlist/blocklist without code changes
-5. WHEN a request is blocked by IP or geo rules, THE Backend Infrastructure SHALL log the blocked attempt with source IP and reason
+1. WHEN a file is uploaded, THE Backend SHALL validate the MIME type matches the file extension
+2. WHEN a PDF file is uploaded, THE Backend SHALL verify the file starts with the PDF magic number (`%PDF`)
+3. WHEN an image file is uploaded, THE Backend SHALL verify the file has a valid JPEG or PNG header
+4. WHEN a file fails MIME type validation, THE Backend SHALL return HTTP 415 (Unsupported Media Type)
+5. WHEN a file exceeds size limits (100MB for PDF, 10MB for images), THE Backend SHALL return HTTP 413 (Request Entity Too Large)
 
+### Requirement 6: Comprehensive End-to-End Testing
 
-### Requirement 13: Auto-Match Text Appearance (Bug Fix)
-
-**User Story:** As a user adding text to a scanned document, I want an automatic mode that analyzes the document and applies optimal filters to make my text blend naturally, so that I don't have to manually adjust settings.
+**User Story:** As a developer, I want comprehensive automated tests that verify all critical workflows, so that I can deploy with confidence and catch regressions early.
 
 #### Acceptance Criteria
 
-1. WHEN a scanned document is loaded, THE Canvas System SHALL provide an "Auto-Match" button in the toolbar
-2. WHEN the user clicks "Auto-Match", THE Canvas System SHALL analyze the background image to detect: average text color, paper texture intensity, and blur level
-3. WHEN analysis is complete, THE Canvas System SHALL automatically apply detected settings to the current text formatting defaults
-4. THE Canvas System SHALL provide a "Manual Mode" toggle that allows users to override auto-detected settings
-5. WHEN in Manual Mode, THE Canvas System SHALL display sliders for: text opacity (0-100%), blur radius (0-2px), and color adjustment
-6. THE Canvas System SHALL save the user's mode preference (Auto/Manual) in local storage
-7. WHEN realistic text rendering is applied, THE Canvas System SHALL use a Group + cache approach instead of direct `globalCompositeOperation` on Text nodes to ensure proper blend mode rendering
+1. WHEN tests are executed, THE Test Suite SHALL verify the complete upload workflow (file selection, validation, processing, page generation)
+2. WHEN tests are executed, THE Test Suite SHALL verify the inpainting workflow (mask creation, AI processing, result display)
+3. WHEN tests are executed, THE Test Suite SHALL verify the text editing workflow (text creation, formatting, positioning, persistence)
+4. WHEN tests are executed, THE Test Suite SHALL verify the export workflow (PDF generation, compression, download)
+5. WHEN tests are executed, THE Test Suite SHALL verify error handling for invalid files, oversized files, and network failures
+6. WHEN tests are executed, THE Test Suite SHALL verify rate limiting behavior (normal usage passes, excessive requests blocked)
+7. WHEN tests are executed, THE Test Suite SHALL verify CORS configuration (allowed origins pass, unauthorized origins blocked)

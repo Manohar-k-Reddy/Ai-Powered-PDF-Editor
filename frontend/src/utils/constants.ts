@@ -2,7 +2,7 @@
 
 // Error messages
 export const ERROR_MESSAGES = {
-  FILE_TOO_LARGE: 'File size exceeds 10MB per page limit',
+  FILE_TOO_LARGE: 'File size exceeds limit (100MB for PDF, 10MB for images)',
   UNSUPPORTED_FORMAT: 'Supported formats: PDF, JPG, PNG',
   NETWORK_ERROR: 'Connection error. Please check your internet.',
   INPAINTING_FAILED: 'AI processing failed. Please try again.',
@@ -13,7 +13,8 @@ export const ERROR_MESSAGES = {
 
 // File upload constraints
 export const FILE_CONSTRAINTS = {
-  MAX_FILE_SIZE: 10 * 1024 * 1024, // 10MB in bytes
+  MAX_PDF_SIZE: 100 * 1024 * 1024, // 100MB in bytes
+  MAX_IMAGE_SIZE: 10 * 1024 * 1024, // 10MB in bytes
   SUPPORTED_FORMATS: ['application/pdf', 'image/jpeg', 'image/png'],
   SUPPORTED_EXTENSIONS: ['.pdf', '.jpg', '.jpeg', '.png'],
 } as const;

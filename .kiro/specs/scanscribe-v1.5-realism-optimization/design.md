@@ -2,9 +2,18 @@
 
 ## Overview
 
-ScanScribe V1.5 introduces three major enhancement categories: **Realistic Text Rendering** (digital filters that make user-added text visually indistinguishable from scanned documents), **Professional Text Controls** (formatting and alignment features), and **Aggressive Cost Optimization** (scale-to-zero architecture, storage lifecycle management, and container registry migration). Additionally, this version implements comprehensive security hardening across both frontend and backend to protect against common web vulnerabilities.
+ScanScribe V1.5 focuses on production readiness with infrastructure improvements and security hardening. The key enhancements are:
 
-The design maintains backward compatibility with the existing V1 architecture while adding new capabilities through modular enhancements. The realistic text rendering features are conditionally applied only to scanned documents, preserving normal PDF editing workflows.
+1. **Azure Blob Storage Integration** - Replace local file storage with cloud blob storage for scalability and automatic cleanup
+2. **Optimized Rate Limiting** - Intelligent rate limiting that excludes health checks and monitoring endpoints
+3. **Direct File Uploads** - Bypass Vercel's 1MB body limit by uploading directly to backend
+4. **Production CORS** - Environment-based CORS configuration for security
+5. **Enhanced Validation** - MIME type validation and increased file size limits
+6. **Comprehensive Testing** - End-to-end tests covering all critical workflows
+
+**Production URLs:**
+- Frontend: https://scanscribe.vercel.app / https://scanscribe.app
+- Backend: https://scanscribe-container.gentlehill-d5a78030.southindia.azurecontainerapps.io
 
 ## Architecture
 
@@ -12,67 +21,45 @@ The design maintains backward compatibility with the existing V1 architecture wh
 
 ```mermaid
 graph TB
-    subgraph "Frontend - React/Konva"
-        UI[User Interface]
-        CE[Canvas Editor]
-        TF[Text Filters Module]
-        WP[Wake-up Ping Service]
-        KA[Keep-Alive Service]
-        SEC_FE[Security Validator]
+    subgraph "Frontend - Vercel"
+        UI[React App]
+        UPLOAD[Direct Upload]
     end
     
-    subgraph "Backend - FastAPI"
-        API[API Gateway]
-        RL[Rate Limiter]
-        VAL[Input Validator]
+    subgraph "Backend - Azure Container Apps"
+        API[FastAPI]
+        RL[Rate Limiter<br/>500 req/hr]
+        VAL[File Validator<br/>MIME + Size]
         SESS[Session Manager]
-        BLOB[Azure Blob Storage]
-        LM[Lifecycle Manager]
+        BLOB[Blob Storage Service]
     end
     
-    subgraph "Infrastructure"
-        ACA[Azure Container Apps<br/>minReplicas: 0]
-        GHCR[GitHub Container Registry]
-        MON[Azure Monitor<br/>10% Sampling]
+    subgraph "Azure Storage"
+        CONTAINER[sessions/ container]
+        LIFECYCLE[Lifecycle Policy<br/>48hr cleanup]
     end
     
-    UI --> CE
-    CE --> TF
-    UI --> WP
-    UI --> KA
-    UI --> SEC_FE
-    
-    WP --> API
-    KA --> API
-    SEC_FE --> API
-    
+    UI --> UPLOAD
+    UPLOAD --> API
     API --> RL
     RL --> VAL
     VAL --> SESS
     SESS --> BLOB
-    BLOB --> LM
-    
-    ACA --> GHCR
-    API --> MON
+    BLOB --> CONTAINER
+    CONTAINER --> LIFECYCLE
 ```
 
-### Document Type Detection
+### Key Design Decisions
 
-The system must differentiate between scanned documents and normal PDFs to apply realistic text rendering only where appropriate:
-
-
-**Detection Strategy:**
-- Analyze PDF metadata during upload to identify if document originated from a scanner
-- Check for scanner-specific metadata fields (e.g., `Producer`, `Creator` containing scanner software names)
-- Analyze image characteristics: high noise levels, paper texture, non-uniform backgrounds
-- Store `isScanned` boolean flag in document metadata
-- Pass flag to frontend via PageInfo response
-
-**Fallback:** If detection is uncertain, default to `isScanned: false` to avoid applying filters to normal PDFs.
+1. **Direct Upload**: Frontend sends files directly to backend API, bypassing Vercel's serverless functions to avoid 1MB body limit
+2. **Blob Storage**: All session files stored in Azure Blob Storage with automatic cleanup after 48 hours
+3. **Intelligent Rate Limiting**: Excludes health checks (`/health`, `/ready`) and metrics (`/metrics`) from rate limit counting
+4. **Environment-Based CORS**: Different allowed origins for production vs development environments
+5. **MIME Validation**: Check file magic numbers, not just extensions, to prevent malicious uploads
 
 ## Components and Interfaces
 
-### 1. Realistic Text Rendering System
+### 1. Azure Blob Storage Service
 
 #### 1.1 Text Filter Module (Frontend)
 

@@ -49,23 +49,21 @@ async def delete_session(session_id: str):
     
     try:
         # Check if session exists
-        session_path = session_manager.get_session_path(session_id)
-        
-        if not session_path.exists():
+        if not session_manager.session_exists(session_id):
             logger.warning(f"Session not found: {session_id}")
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Session {session_id} not found. It may have already been deleted or expired."
             )
         
-        # Clean up the session
-        files_removed = session_manager.cleanup_session(session_id)
+        # Clean up the session (deletes blobs and removes from memory)
+        blobs_removed = session_manager.cleanup_session(session_id)
         
-        logger.info(f"Session {session_id} deleted successfully: {files_removed} files removed")
+        logger.info(f"Session {session_id} deleted successfully: {blobs_removed} blobs removed")
         
         return {
             "deleted": True,
-            "files_removed": files_removed
+            "files_removed": blobs_removed
         }
         
     except HTTPException:

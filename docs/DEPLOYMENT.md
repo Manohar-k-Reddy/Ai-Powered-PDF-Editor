@@ -7,6 +7,7 @@ This guide provides comprehensive instructions for deploying the ScanScribe appl
 - [Prerequisites](#prerequisites)
 - [Architecture Overview](#architecture-overview)
 - [Backend Deployment (Azure Container Apps)](#backend-deployment-azure-container-apps)
+  - [Azure Blob Storage Lifecycle Management](#step-10-configure-azure-blob-storage-lifecycle-management)
 - [Frontend Deployment (Vercel)](#frontend-deployment-vercel)
 - [Environment Variables](#environment-variables)
 - [Rollback Procedures](#rollback-procedures)
@@ -72,23 +73,25 @@ vercel --version
         │  │  - FastAPI Application               │   │
         │  │  - LaMa Inpainting Model             │   │
         │  │  - 2 CPU / 4GB RAM                   │   │
-        │  │  - Auto-scaling (1-10 replicas)      │   │
-        │  └──────────────────────────────────────┘   │
-        │                                              │
-        │  ┌──────────────────────────────────────┐   │
-        │  │  Azure Files (Persistent Storage)    │   │
-        │  │  - Session data                      │   │
-        │  │  - Uploaded PDFs                     │   │
-        │  └──────────────────────────────────────┘   │
-        └──────────────────────────────────────────────┘
-                         │
-                         │
-                ┌────────▼────────┐
-                │  Azure Monitor  │
-                │  - Logs         │
-                │  - Metrics      │
-                │  - Alerts       │
-                └─────────────────┘
+        │  │  - Auto-scaling (0-10 replicas)      │   │
+        │  └──────────────┬───────────────────────┘   │
+        └─────────────────┼───────────────────────────┘
+                          │
+                          │
+                ┌─────────▼─────────┐
+                │  Azure Blob       │
+                │  Storage          │
+                │  - sessions/      │
+                │  - 48hr cleanup   │
+                │  - Free tier      │
+                └─────────┬─────────┘
+                          │
+                ┌─────────▼─────────┐
+                │  Azure Monitor    │
+                │  - Logs           │
+                │  - Metrics        │
+                │  - Alerts         │
+                └───────────────────┘
 ```
 
 
@@ -355,6 +358,318 @@ az containerapp revision list \
 ```
 
 
+### Step 10: Configure Azure Blob Storage Lifecycle Management
+
+Azure Blob Storage lifecycle management automatically deletes old session files to minimize storage costs and stay within the free tier limits.
+
+#### Configure via Azure Portal
+
+1. **Navigate to Storage Account:**
+   ```
+   Azure Portal → Storage Accounts → scanscribestorage → Lifecycle Management
+   ```
+
+2. **Add Lifecycle Management Rule:**
+   - Click "+ Add a rule"
+   - Rule name: `delete-old-sessions`
+   - Rule scope: "Limit blobs with filters"
+   - Blob type: "Block blobs"
+   - Blob subtype: "Base blobs"
+
+3. **Configure Filters:**
+   - Prefix match: `sessions/`
+   - This targets only session files, not other storage
+
+4. **Configure Actions:**
+   - Base blobs:
+     - Delete the blob
+     - Days after last modification: `2` (48 hours)
+
+5. **Review and Create:**
+   - Verify the rule configuration
+   - Click "Add" to activate the rule
+
+#### Configure via Azure CLI
+
+```bash
+# Set storage account name
+STORAGE_ACCOUNT_NAME="scanscribestorage"
+
+# Create lifecycle management policy
+az storage account management-policy create \
+  --account-name $STORAGE_ACCOUNT_NAME \
+  --resource-group $RESOURCE_GROUP \
+  --policy @- <<EOF
+{
+  "rules": [
+    {
+      "enabled": true,
+      "name": "delete-old-sessions",
+      "type": "Lifecycle",
+      "definition": {
+        "filters": {
+          "blobTypes": ["blockBlob"],
+          "prefixMatch": ["sessions/"]
+        },
+        "actions": {
+          "baseBlob": {
+            "delete": {
+              "daysAfterModificationGreaterThan": 2
+            }
+          }
+        }
+      }
+    }
+  ]
+}
+EOF
+
+# Verify the policy was created
+az storage account management-policy show \
+  --account-name $STORAGE_ACCOUNT_NAME \
+  --resource-group $RESOURCE_GROUP
+```
+
+#### Configure via ARM Template
+
+```json
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "resources": [
+    {
+      "type": "Microsoft.Storage/storageAccounts/managementPolicies",
+      "apiVersion": "2021-09-01",
+      "name": "[concat(parameters('storageAccountName'), '/default')]",
+      "properties": {
+        "policy": {
+          "rules": [
+            {
+              "enabled": true,
+              "name": "delete-old-sessions",
+              "type": "Lifecycle",
+              "definition": {
+                "filters": {
+                  "blobTypes": ["blockBlob"],
+                  "prefixMatch": ["sessions/"]
+                },
+                "actions": {
+                  "baseBlob": {
+                    "delete": {
+                      "daysAfterModificationGreaterThan": 2
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}
+```
+
+#### Configure via Terraform
+
+```hcl
+resource "azurerm_storage_management_policy" "lifecycle" {
+  storage_account_id = azurerm_storage_account.scanscribe.id
+
+  rule {
+    name    = "delete-old-sessions"
+    enabled = true
+
+    filters {
+      prefix_match = ["sessions/"]
+      blob_types   = ["blockBlob"]
+    }
+
+    actions {
+      base_blob {
+        delete_after_days_since_modification_greater_than = 2
+      }
+    }
+  }
+}
+```
+
+#### Verify Lifecycle Policy
+
+```bash
+# Check if policy exists
+az storage account management-policy show \
+  --account-name $STORAGE_ACCOUNT_NAME \
+  --resource-group $RESOURCE_GROUP \
+  --output table
+
+# View policy details in JSON format
+az storage account management-policy show \
+  --account-name $STORAGE_ACCOUNT_NAME \
+  --resource-group $RESOURCE_GROUP \
+  --output json | jq '.policy.rules'
+
+# List all blobs in sessions container (for testing)
+az storage blob list \
+  --account-name $STORAGE_ACCOUNT_NAME \
+  --container-name sessions \
+  --prefix "sessions/" \
+  --output table
+```
+
+#### Test Lifecycle Policy
+
+To verify the lifecycle policy is working correctly:
+
+1. **Upload a test file:**
+   ```bash
+   # Create a test file
+   echo "test content" > test.txt
+   
+   # Upload to sessions container
+   az storage blob upload \
+     --account-name $STORAGE_ACCOUNT_NAME \
+     --container-name sessions \
+     --name "sessions/test-session/test.txt" \
+     --file test.txt
+   ```
+
+2. **Check blob properties:**
+   ```bash
+   # View blob last modified time
+   az storage blob show \
+     --account-name $STORAGE_ACCOUNT_NAME \
+     --container-name sessions \
+     --name "sessions/test-session/test.txt" \
+     --query "properties.lastModified" \
+     --output tsv
+   ```
+
+3. **Wait 48+ hours and verify deletion:**
+   ```bash
+   # After 48 hours, check if blob was deleted
+   az storage blob list \
+     --account-name $STORAGE_ACCOUNT_NAME \
+     --container-name sessions \
+     --prefix "sessions/test-session/" \
+     --output table
+   ```
+
+#### Update Existing Policy
+
+If you need to modify the lifecycle policy:
+
+```bash
+# Update the retention period to 3 days (72 hours)
+az storage account management-policy create \
+  --account-name $STORAGE_ACCOUNT_NAME \
+  --resource-group $RESOURCE_GROUP \
+  --policy @- <<EOF
+{
+  "rules": [
+    {
+      "enabled": true,
+      "name": "delete-old-sessions",
+      "type": "Lifecycle",
+      "definition": {
+        "filters": {
+          "blobTypes": ["blockBlob"],
+          "prefixMatch": ["sessions/"]
+        },
+        "actions": {
+          "baseBlob": {
+            "delete": {
+              "daysAfterModificationGreaterThan": 3
+            }
+          }
+        }
+      }
+    }
+  ]
+}
+EOF
+```
+
+#### Delete Lifecycle Policy
+
+If you need to remove the lifecycle policy:
+
+```bash
+# Delete the management policy
+az storage account management-policy delete \
+  --account-name $STORAGE_ACCOUNT_NAME \
+  --resource-group $RESOURCE_GROUP
+```
+
+#### Monitoring Lifecycle Policy
+
+```bash
+# View storage account metrics
+az monitor metrics list \
+  --resource "/subscriptions/SUBSCRIPTION_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.Storage/storageAccounts/$STORAGE_ACCOUNT_NAME" \
+  --metric "BlobCapacity" \
+  --start-time 2024-01-01T00:00:00Z \
+  --end-time 2024-01-31T23:59:59Z
+
+# Check blob count over time
+az monitor metrics list \
+  --resource "/subscriptions/SUBSCRIPTION_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.Storage/storageAccounts/$STORAGE_ACCOUNT_NAME" \
+  --metric "BlobCount" \
+  --start-time 2024-01-01T00:00:00Z \
+  --end-time 2024-01-31T23:59:59Z
+```
+
+#### Cost Impact
+
+With lifecycle management configured:
+- **Automatic cleanup:** No manual intervention required
+- **Storage costs:** Stays within 5GB free tier for typical usage
+- **Estimated monthly cost:** $0 (within free tier)
+- **Retention period:** 48 hours (configurable)
+
+#### Best Practices
+
+1. **Test in non-production first:** Verify the policy works as expected before applying to production
+2. **Monitor storage usage:** Set up alerts if storage exceeds expected thresholds
+3. **Document retention period:** Ensure the 48-hour retention meets business requirements
+4. **Backup critical data:** If any session data needs longer retention, implement separate backup strategy
+5. **Review regularly:** Periodically review lifecycle policies to ensure they align with current needs
+
+#### Troubleshooting
+
+**Issue: Blobs not being deleted after 48 hours**
+
+```bash
+# Check if policy is enabled
+az storage account management-policy show \
+  --account-name $STORAGE_ACCOUNT_NAME \
+  --resource-group $RESOURCE_GROUP \
+  --query "policy.rules[0].enabled"
+
+# Verify blob last modified time
+az storage blob show \
+  --account-name $STORAGE_ACCOUNT_NAME \
+  --container-name sessions \
+  --name "sessions/SESSION_ID/file.pdf" \
+  --query "properties.lastModified"
+
+# Note: Lifecycle management runs once per day, so deletion may take up to 24 hours after the threshold
+```
+
+**Issue: Wrong blobs being deleted**
+
+```bash
+# Verify prefix match is correct
+az storage account management-policy show \
+  --account-name $STORAGE_ACCOUNT_NAME \
+  --resource-group $RESOURCE_GROUP \
+  --query "policy.rules[0].definition.filters.prefixMatch"
+
+# Ensure prefix is "sessions/" not "sessions" (trailing slash is important)
+```
+
+---
+
 ## Frontend Deployment (Vercel)
 
 ### Step 1: Prepare Frontend for Deployment
@@ -408,14 +723,19 @@ vercel --prod
 Add the following environment variables in Vercel Dashboard:
 
 1. Go to Project Settings → Environment Variables
-2. Add variables:
+2. Add variables for **Production** environment:
 
 ```
-VITE_API_URL=https://YOUR_BACKEND_URL.azurecontainerapps.io
+VITE_API_URL=https://scanscribe-container.gentlehill-d5a78030.southindia.azurecontainerapps.io
 VITE_ENVIRONMENT=production
 ```
 
-Replace `YOUR_BACKEND_URL` with the actual backend URL from Step 6 of backend deployment.
+**Important Notes:**
+- The `VITE_API_URL` must point directly to the Azure Container Apps backend URL
+- This enables **direct file uploads** to the backend, bypassing Vercel's 1MB body limit
+- The `vercel.json` configuration intentionally does NOT proxy `/api/*` routes
+- All API requests go directly from the browser to the Azure backend
+- This allows uploading files up to 100MB (PDF) or 10MB (images)
 
 ### Step 4: Configure Custom Domain (Optional)
 
@@ -490,12 +810,12 @@ az containerapp update \
 
 ### Frontend Environment Variables (Vercel)
 
-| Variable | Required | Description |
-|----------|----------|-------------|
-| `VITE_API_URL` | Yes | Backend API URL (e.g., https://scanscribe-backend.azurecontainerapps.io) |
-| `VITE_ENVIRONMENT` | Yes | Environment name (production/staging) |
-| `VITE_MAX_FILE_SIZE` | No | Maximum file upload size in bytes |
-| `VITE_ENABLE_ANALYTICS` | No | Enable analytics tracking (true/false) |
+| Variable | Required | Description | Production Value |
+|----------|----------|-------------|------------------|
+| `VITE_API_URL` | Yes | Backend API URL for direct uploads (bypasses Vercel proxy) | `https://scanscribe-container.gentlehill-d5a78030.southindia.azurecontainerapps.io` |
+| `VITE_ENVIRONMENT` | Yes | Environment name (production/staging) | `production` |
+| `VITE_MAX_FILE_SIZE` | No | Maximum file upload size in bytes | (uses backend limits) |
+| `VITE_ENABLE_ANALYTICS` | No | Enable analytics tracking (true/false) | `false` |
 
 
 ## Rollback Procedures
@@ -833,6 +1153,11 @@ watch -n 5 "curl -s https://$APP_URL/health | jq"
 **Azure Container Registry:**
 - Basic SKU: **$5.00/month**
 - Storage: **$0.10/GB/month** (first 10GB included)
+
+**Azure Blob Storage:**
+- First 5GB: Free (LRS Hot tier)
+- With lifecycle management (48-hour retention): **$0/month** (stays within free tier)
+- Storage operations: Minimal cost (~$0.01/month)
 
 **Application Insights:**
 - First 5GB/month: Free

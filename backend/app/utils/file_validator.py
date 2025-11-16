@@ -4,14 +4,18 @@ from typing import Tuple
 logger = logging.getLogger(__name__)
 
 # Magic numbers (file signatures) for supported file types
+# PDF: starts with %PDF
+# JPEG: starts with FF D8 FF (various JPEG markers)
+# PNG: starts with 89 50 4E 47 (PNG signature)
 MAGIC_NUMBERS = {
     'pdf': [b'%PDF'],
-    'png': [b'\x89PNG\r\n\x1a\n'],
-    'jpg': [b'\xff\xd8\xff\xe0', b'\xff\xd8\xff\xe1', b'\xff\xd8\xff\xe2', b'\xff\xd8\xff\xe8']
+    'png': [b'\x89\x50\x4E\x47'],  # 89 50 4E 47
+    'jpg': [b'\xff\xd8\xff']  # FF D8 FF (covers all JPEG variants)
 }
 
-# Maximum file size per page (10MB)
-MAX_FILE_SIZE_PER_PAGE = 10 * 1024 * 1024  # 10MB in bytes
+# Maximum file sizes
+MAX_PDF_SIZE = 100 * 1024 * 1024  # 100MB for PDFs
+MAX_IMAGE_SIZE = 10 * 1024 * 1024  # 10MB for images
 
 
 def validate_file_type(file_content: bytes, filename: str) -> Tuple[bool, str, str]:
@@ -58,22 +62,20 @@ def validate_file_size(file_size: int, file_type: str) -> Tuple[bool, str]:
     Returns:
         Tuple[bool, str]: (is_valid, error_message)
     """
-    # For images, check against single page limit
+    size_mb = file_size / (1024 * 1024)
+    
+    # For images, check against 10MB limit
     if file_type in ['jpg', 'png']:
-        if file_size > MAX_FILE_SIZE_PER_PAGE:
-            size_mb = file_size / (1024 * 1024)
-            logger.warning(f"Image file size {size_mb:.2f}MB exceeds limit")
-            return False, f'File size ({size_mb:.2f}MB) exceeds 10MB per page limit'
+        if file_size > MAX_IMAGE_SIZE:
+            logger.warning(f"Image file size {size_mb:.2f}MB exceeds 10MB limit")
+            return False, f'Image file size ({size_mb:.2f}MB) exceeds 10MB limit'
         return True, ''
     
-    # For PDFs, we'll check per-page size after conversion
-    # For now, just check if it's reasonable (e.g., 100MB for a 10-page doc)
+    # For PDFs, check against 100MB limit
     if file_type == 'pdf':
-        max_pdf_size = MAX_FILE_SIZE_PER_PAGE * 100  # Allow up to 100 pages worth
-        if file_size > max_pdf_size:
-            size_mb = file_size / (1024 * 1024)
-            logger.warning(f"PDF file size {size_mb:.2f}MB exceeds reasonable limit")
-            return False, f'PDF file size ({size_mb:.2f}MB) is too large'
+        if file_size > MAX_PDF_SIZE:
+            logger.warning(f"PDF file size {size_mb:.2f}MB exceeds 100MB limit")
+            return False, f'PDF file size ({size_mb:.2f}MB) exceeds 100MB limit'
         return True, ''
     
     return True, ''

@@ -17,15 +17,18 @@ const DocumentUpload: React.FC<DocumentUploadProps> = ({ onUploadComplete, onErr
   const [isLoadingDemo, setIsLoadingDemo] = useState(false);
 
   const validateFile = (file: File): string | null => {
-    // Validate file size
-    if (file.size > FILE_CONSTRAINTS.MAX_FILE_SIZE) {
-      return ERROR_MESSAGES.FILE_TOO_LARGE;
-    }
-
-    // Validate file type
+    // Validate file type first
     const fileExtension = ('.' + file.name.split('.').pop()?.toLowerCase()) as typeof FILE_CONSTRAINTS.SUPPORTED_EXTENSIONS[number];
     if (!FILE_CONSTRAINTS.SUPPORTED_EXTENSIONS.includes(fileExtension)) {
       return ERROR_MESSAGES.UNSUPPORTED_FORMAT;
+    }
+
+    // Validate file size based on type
+    const isPDF = fileExtension === '.pdf';
+    const maxSize = isPDF ? FILE_CONSTRAINTS.MAX_PDF_SIZE : FILE_CONSTRAINTS.MAX_IMAGE_SIZE;
+    
+    if (file.size > maxSize) {
+      return ERROR_MESSAGES.FILE_TOO_LARGE;
     }
 
     return null;
@@ -89,6 +92,9 @@ const DocumentUpload: React.FC<DocumentUploadProps> = ({ onUploadComplete, onErr
       const formData = new FormData();
       formData.append('file', file);
 
+      // Get backend URL from environment variable
+      const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+      
       const xhr = new XMLHttpRequest();
 
       // Track upload progress
@@ -122,7 +128,8 @@ const DocumentUpload: React.FC<DocumentUploadProps> = ({ onUploadComplete, onErr
         onError(ERROR_MESSAGES.NETWORK_ERROR);
       });
 
-      xhr.open('POST', '/api/upload');
+      // Send directly to backend, bypassing Vercel proxy
+      xhr.open('POST', `${apiUrl}/api/upload`);
       xhr.send(formData);
     } catch (error) {
       setIsUploading(false);
@@ -215,7 +222,7 @@ const DocumentUpload: React.FC<DocumentUploadProps> = ({ onUploadComplete, onErr
                 browse
               </button>
             </p>
-            <p className="upload-formats">Supported formats: PDF, JPG, PNG (max 10MB per page)</p>
+            <p className="upload-formats">Supported formats: PDF (max 100MB), JPG, PNG (max 10MB)</p>
             <div className="demo-button-container">
               <button className="demo-button" onClick={handleDemoLoad}>
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">

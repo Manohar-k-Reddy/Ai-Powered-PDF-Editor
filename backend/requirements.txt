@@ -14,3 +14,4 @@ httpx<0.28  # Pin to avoid breaking changes in 0.28+
 opencensus-ext-azure==1.1.13
 opencensus-ext-requests==0.8.0
 opencensus-ext-logging==0.1.1
+azure-storage-blob==12.19.0

@@ -43,9 +43,7 @@ ENV/
 /tmp/
 *.log
 
-# Model files
-*.onnx
-models/
+
 
 # Session data
 /sessions/

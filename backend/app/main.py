@@ -22,6 +22,7 @@ from app.api.metrics import router as metrics_router
 from app.models.error_response import ErrorResponse
 from app.utils.logging_config import setup_logging, get_logger
 from app.middleware.tracing import request_tracing_middleware
+from app.middleware.rate_limiter import rate_limit_middleware
 from app.utils.monitoring import setup_monitoring
 
 # Configure structured logging
@@ -138,17 +139,41 @@ async def general_exception_handler(request: Request, exc: Exception):
     )
 
 
+# Rate limiting middleware (must be added before CORS and tracing)
+app.middleware("http")(rate_limit_middleware)
+
 # Request tracing middleware (must be added before CORS)
 app.middleware("http")(request_tracing_middleware)
 
-# CORS configuration for local development
+# Configure CORS based on environment
+if environment == 'production':
+    # Production: Only allow production frontend domains
+    allowed_origins_str = os.getenv('CORS_ORIGINS', '')
+    if not allowed_origins_str:
+        raise ValueError("CORS_ORIGINS must be set in production")
+    
+    allowed_origins = [origin.strip() for origin in allowed_origins_str.split(',')]
+    
+    # Validate no wildcards or localhost in production
+    for origin in allowed_origins:
+        if '*' in origin:
+            raise ValueError("Wildcard CORS origin not allowed in production")
+        if 'localhost' in origin or '127.0.0.1' in origin:
+            raise ValueError("Localhost origins not allowed in production")
+else:
+    # Development: Only allow localhost
+    allowed_origins = ['http://localhost:5173', 'http://localhost:3000']
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://localhost:3000"],
+    allow_origins=allowed_origins,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "DELETE"],  # Explicit methods
+    allow_headers=["Content-Type", "Authorization"],  # Explicit headers
+    max_age=3600,  # Cache preflight for 1 hour
 )
+
+logger.info(f"CORS configured for {environment}: {allowed_origins}")
 
 # Register routers
 app.include_router(upload_router)

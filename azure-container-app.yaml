@@ -36,18 +36,18 @@ properties:
     # Secrets configuration (reference secrets from Azure Key Vault or Container Apps secrets)
     secrets: []
     
-    # Container registry configuration
+    # Container registry configuration (GitHub Container Registry)
     registries:
-      - server: youracr.azurecr.io  # Replace with your Azure Container Registry
-        username: youracr
-        passwordSecretRef: acr-password
+      - server: ghcr.io
+        username: # Set to your GitHub username
+        passwordSecretRef: ghcr-pat  # GitHub Personal Access Token with read:packages scope
   
   # Template configuration
   template:
     # Container configuration
     containers:
       - name: scanscribe-backend
-        image: youracr.azurecr.io/scanscribe-backend:latest  # Replace with your image
+        image: ghcr.io/{github_username}/scanscribe-backend:latest  # Replace {github_username} with your GitHub username
         
         # Resource limits
         resources:
@@ -79,6 +79,10 @@ properties:
           
           - name: CORS_ORIGINS
             value: "https://*.vercel.app,https://your-frontend-domain.vercel.app"
+          
+          # Scale-to-zero configuration
+          - name: SCALE_DOWN_TIMEOUT
+            value: "600"  # 10 minutes (600 seconds)
           
           # Add additional environment variables as needed:
           # - name: MODEL_PATH
@@ -127,7 +131,7 @@ properties:
     
     # Scaling configuration
     scale:
-      minReplicas: 1
+      minReplicas: 0  # Enable scale-to-zero for cost optimization
       maxReplicas: 10
       
       rules:

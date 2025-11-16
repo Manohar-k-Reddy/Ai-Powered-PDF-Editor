@@ -1,98 +1,173 @@
 import uuid
-import shutil
 import logging
-from pathlib import Path
 from datetime import datetime, timedelta
-from typing import Optional
+from typing import Optional, Dict
+from app.services.blob_storage_service import BlobStorageService
 
 logger = logging.getLogger(__name__)
 
 
 class SessionManager:
-    """Manages temporary session directories for uploaded files and processed images."""
+    """Manages temporary sessions for uploaded files and processed images using Azure Blob Storage."""
     
-    def __init__(self, base_dir: str = "tmp/scanscribe"):
+    def __init__(self):
         """
-        Initialize SessionManager with base directory for all sessions.
-        
-        Args:
-            base_dir: Base directory path for storing session data
+        Initialize SessionManager with blob storage service.
+        Session metadata is kept in memory for fast access.
         """
-        self.base_dir = Path(base_dir)
-        self.base_dir.mkdir(parents=True, exist_ok=True)
-        logger.info(f"SessionManager initialized with base directory: {self.base_dir}")
+        self.blob_storage = BlobStorageService()
+        # In-memory session metadata: {session_id: {'created_at': datetime, 'last_accessed': datetime}}
+        self.sessions: Dict[str, Dict[str, datetime]] = {}
+        logger.info("SessionManager initialized with Azure Blob Storage")
     
     def create_session(self) -> str:
         """
-        Create a new session with UUID and directory structure.
+        Create a new session with UUID.
         
-        Creates the following directory structure:
-        - {session_id}/
-          - pages/
-          - thumbnails/
-          - masks/
-          - inpainted/
+        Session files will be stored in blob storage with the path format:
+        sessions/{session_id}/{subdirectory}/{filename}
+        
+        Subdirectories used:
+        - pages/
+        - thumbnails/
+        - masks/
+        - inpainted/
         
         Returns:
             str: Generated session UUID
         """
         session_id = str(uuid.uuid4())
-        session_path = self.base_dir / session_id
         
-        # Create session directory and subdirectories
-        session_path.mkdir(parents=True, exist_ok=True)
-        (session_path / "pages").mkdir(exist_ok=True)
-        (session_path / "thumbnails").mkdir(exist_ok=True)
-        (session_path / "masks").mkdir(exist_ok=True)
-        (session_path / "inpainted").mkdir(exist_ok=True)
+        # Store session metadata in memory
+        now = datetime.now()
+        self.sessions[session_id] = {
+            'created_at': now,
+            'last_accessed': now
+        }
         
         logger.info(f"Created session: {session_id}")
         return session_id
     
-    def get_session_path(self, session_id: str) -> Path:
+    def session_exists(self, session_id: str) -> bool:
         """
-        Get the Path object for a session directory.
+        Check if a session exists in memory.
         
         Args:
             session_id: UUID of the session
             
         Returns:
-            Path: Path object pointing to the session directory
+            bool: True if session exists, False otherwise
         """
-        return self.base_dir / session_id
+        return session_id in self.sessions
+    
+    def update_session_access(self, session_id: str) -> None:
+        """
+        Update the last accessed time for a session.
+        
+        Args:
+            session_id: UUID of the session
+        """
+        if session_id in self.sessions:
+            self.sessions[session_id]['last_accessed'] = datetime.now()
+    
+    def upload_file_to_session(
+        self, 
+        session_id: str, 
+        subdirectory: str, 
+        filename: str, 
+        data: bytes
+    ) -> str:
+        """
+        Upload a file to a session's subdirectory in blob storage.
+        
+        Args:
+            session_id: UUID of the session
+            subdirectory: Subdirectory name (e.g., 'pages', 'thumbnails', 'masks', 'inpainted')
+            filename: Name of the file
+            data: File content as bytes
+            
+        Returns:
+            str: Blob path
+        """
+        blob_filename = f"{subdirectory}/{filename}"
+        return self.blob_storage.upload_file(session_id, blob_filename, data)
+    
+    def download_file_from_session(
+        self, 
+        session_id: str, 
+        subdirectory: str, 
+        filename: str
+    ) -> bytes:
+        """
+        Download a file from a session's subdirectory in blob storage.
+        
+        Args:
+            session_id: UUID of the session
+            subdirectory: Subdirectory name (e.g., 'pages', 'thumbnails', 'masks', 'inpainted')
+            filename: Name of the file
+            
+        Returns:
+            bytes: File content
+        """
+        blob_filename = f"{subdirectory}/{filename}"
+        return self.blob_storage.download_file(session_id, blob_filename)
+    
+    def list_session_files_in_subdirectory(
+        self, 
+        session_id: str, 
+        subdirectory: str
+    ) -> list:
+        """
+        List all files in a session's subdirectory.
+        
+        Args:
+            session_id: UUID of the session
+            subdirectory: Subdirectory name (e.g., 'pages', 'thumbnails', 'masks', 'inpainted')
+            
+        Returns:
+            list: List of filenames in the subdirectory
+        """
+        all_files = self.blob_storage.list_session_files(session_id)
+        prefix = f"{subdirectory}/"
+        return [f[len(prefix):] for f in all_files if f.startswith(prefix)]
     
     def cleanup_session(self, session_id: str) -> int:
         """
-        Delete all files in a session directory.
+        Delete all blobs for a session.
         
         Args:
             session_id: UUID of the session to clean up
             
         Returns:
-            int: Number of files removed
+            int: Number of blobs removed
         """
-        session_path = self.get_session_path(session_id)
-        
-        if not session_path.exists():
-            logger.warning(f"Session directory not found: {session_id}")
+        if session_id not in self.sessions:
+            logger.warning(f"Session not found in memory: {session_id}")
             return 0
         
-        files_removed = 0
-        
-        # Count all files before deletion
-        for item in session_path.rglob("*"):
-            if item.is_file():
-                files_removed += 1
-        
-        # Remove the entire session directory
-        shutil.rmtree(session_path)
-        logger.info(f"Cleaned up session {session_id}: {files_removed} files removed")
-        
-        return files_removed
+        try:
+            # Delete all blobs for this session
+            blobs_removed = self.blob_storage.delete_session(session_id)
+            
+            # Remove from in-memory metadata
+            del self.sessions[session_id]
+            
+            logger.info(f"Cleaned up session {session_id}: {blobs_removed} blobs removed")
+            return blobs_removed
+            
+        except Exception as e:
+            logger.error(f"Failed to cleanup session {session_id}: {e}")
+            # Still remove from memory even if blob deletion fails
+            if session_id in self.sessions:
+                del self.sessions[session_id]
+            return 0
     
     def cleanup_old_sessions(self, max_age_hours: int = 24) -> int:
         """
-        Remove sessions older than the specified age.
+        Remove sessions older than the specified age based on in-memory metadata.
+        
+        Note: Azure Blob Storage lifecycle management will handle blob deletion
+        after 48 hours. This method cleans up in-memory session metadata.
         
         Args:
             max_age_hours: Maximum age in hours before a session is considered expired
@@ -100,36 +175,43 @@ class SessionManager:
         Returns:
             int: Number of sessions removed
         """
-        if not self.base_dir.exists():
-            logger.warning(f"Base directory not found: {self.base_dir}")
-            return 0
-        
         cutoff_time = datetime.now() - timedelta(hours=max_age_hours)
         sessions_removed = 0
-        total_files_removed = 0
+        total_blobs_removed = 0
         
-        # Iterate through all session directories
-        for session_dir in self.base_dir.iterdir():
-            if not session_dir.is_dir():
-                continue
+        # Get list of expired sessions
+        expired_sessions = []
+        for session_id, metadata in self.sessions.items():
+            last_accessed = metadata.get('last_accessed', metadata['created_at'])
+            if last_accessed < cutoff_time:
+                expired_sessions.append(session_id)
+        
+        # Clean up expired sessions
+        for session_id in expired_sessions:
+            metadata = self.sessions[session_id]
+            last_accessed = metadata.get('last_accessed', metadata['created_at'])
+            age = datetime.now() - last_accessed
             
-            # Check directory modification time
-            dir_mtime = datetime.fromtimestamp(session_dir.stat().st_mtime)
-            
-            if dir_mtime < cutoff_time:
-                session_id = session_dir.name
-                files_removed = self.cleanup_session(session_id)
+            try:
+                blobs_removed = self.blob_storage.delete_session(session_id)
+                del self.sessions[session_id]
                 sessions_removed += 1
-                total_files_removed += files_removed
+                total_blobs_removed += blobs_removed
+                
                 logger.info(
                     f"Removed expired session {session_id} "
-                    f"(age: {datetime.now() - dir_mtime}, files: {files_removed})"
+                    f"(age: {age}, blobs: {blobs_removed})"
                 )
+            except Exception as e:
+                logger.error(f"Failed to remove expired session {session_id}: {e}")
+                # Remove from memory even if blob deletion fails
+                if session_id in self.sessions:
+                    del self.sessions[session_id]
         
         if sessions_removed > 0:
             logger.info(
                 f"Cleanup complete: {sessions_removed} sessions removed, "
-                f"{total_files_removed} total files deleted"
+                f"{total_blobs_removed} total blobs deleted"
             )
         else:
             logger.debug("No expired sessions found")
