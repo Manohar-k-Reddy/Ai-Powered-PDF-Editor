@@ -24,7 +24,9 @@ interface AppConfig {
 
 const config: AppConfig = {
   // API Configuration
-  apiBaseUrl: import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000',
+  // In development, use empty string to use relative URLs (proxy)
+  // In production, this will be set to the Azure backend URL
+  apiBaseUrl: import.meta.env.VITE_API_BASE_URL || '',
   apiTimeout: parseInt(import.meta.env.VITE_API_TIMEOUT || '30000', 10),
 
   // Feature Flags

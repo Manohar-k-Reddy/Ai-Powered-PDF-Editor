@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Environment Variable Check</title>
+</head>
+<body>
+    <h1>ScanScribe Environment Check</h1>
+    <p>This page helps verify if VITE_API_URL is properly embedded in the build.</p>
+    
+    <h2>Expected Value:</h2>
+    <pre>https://scanscribe-container.gentlehill-d5a78030.southindia.azurecontainerapps.io</pre>
+    
+    <h2>Actual Value:</h2>
+    <pre id="actual-value">Loading...</pre>
+    
+    <h2>Instructions:</h2>
+    <ol>
+        <li>Deploy this file to Vercel</li>
+        <li>Visit: https://scanscribe.vercel.app/check-env.html</li>
+        <li>Check if the actual value matches expected value</li>
+        <li>If it shows "undefined" or empty, the environment variable wasn't set during build</li>
+        <li>Solution: Trigger a new deployment after setting the environment variable</li>
+    </ol>
+    
+    <script type="module">
+        // This will be replaced by Vite during build
+        const apiUrl = import.meta.env.VITE_API_URL;
+        document.getElementById('actual-value').textContent = apiUrl || '(undefined or empty)';
+        
+        if (!apiUrl) {
+            document.getElementById('actual-value').style.color = 'red';
+            document.getElementById('actual-value').textContent += '\n\n❌ VITE_API_URL is not set!\n\nSolution:\n1. Verify environment variable is set in Vercel Dashboard\n2. Trigger a new deployment (git push or manual redeploy)\n3. Wait for build to complete\n4. Refresh this page';
+        } else {
+            document.getElementById('actual-value').style.color = 'green';
+            document.getElementById('actual-value').textContent += '\n\n✅ Environment variable is correctly embedded!';
+        }
+    </script>
+</body>
+</html>

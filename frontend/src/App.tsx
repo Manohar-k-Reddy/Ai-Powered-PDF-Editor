@@ -13,6 +13,7 @@ import { useSwipeGesture } from './hooks/useSwipeGesture';
 import { wakeupService } from './services/wakeupService';
 import { keepAliveService } from './services/keepAliveService';
 import api from './utils/api';
+import { getAbsoluteApiUrl } from './utils/urlHelper';
 import './App.css';
 
 // Lazy load heavy components for better initial load performance
@@ -99,7 +100,7 @@ function App() {
     try {
       // Preload the full-resolution image
       const img = new Image();
-      img.src = imageUrl;
+      img.src = getAbsoluteApiUrl(imageUrl);
       
       await new Promise<void>((resolve, reject) => {
         img.onload = () => {
@@ -270,7 +271,7 @@ function App() {
           
           const img = new Image();
           img.crossOrigin = 'anonymous';
-          img.src = imageUrlToUse;
+          img.src = getAbsoluteApiUrl(imageUrlToUse);
 
           await new Promise<void>((resolve, reject) => {
             img.onload = () => resolve();
@@ -438,6 +439,7 @@ function App() {
                     <CanvasEditor 
                       key={`page-${currentPageNumber}`}
                       page={document.pages[currentPageNumber - 1]}
+                      sessionId={document.sessionId}
                       onPageModified={(modifiedPage) => {
                         // Update the page in the document
                         const updatedPages = document.pages.map(p => 

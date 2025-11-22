@@ -12,7 +12,7 @@ export default defineConfig({
     // PWA plugin with service worker and manifest
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.ico', 'robots.txt', 'apple-touch-icon.png'],
+      includeAssets: ['vite.svg'],
       manifest: {
         name: 'ScanScribe',
         short_name: 'ScanScribe',
@@ -20,14 +20,10 @@ export default defineConfig({
         theme_color: '#ffffff',
         icons: [
           {
-            src: 'pwa-192x192.png',
+            src: 'vite.svg',
             sizes: '192x192',
-            type: 'image/png'
-          },
-          {
-            src: 'pwa-512x512.png',
-            sizes: '512x512',
-            type: 'image/png'
+            type: 'image/svg+xml',
+            purpose: 'any maskable'
           }
         ]
       },
@@ -85,8 +81,26 @@ export default defineConfig({
     port: 5173,
     proxy: {
       '/api': {
-        target: 'http://localhost:8000',
+        // Proxy to Azure backend in development for testing
+        // Note: Vite loads .env files automatically, but we need to use import.meta.env in runtime
+        // For the proxy config, we can use process.env or hardcode the URL
+        target: 'https://scanscribe-container.gentlehill-d5a78030.southindia.azurecontainerapps.io',
         changeOrigin: true,
+        secure: false,
+        rewrite: (path) => path, // Keep /api prefix
+        timeout: 120000, // 120 seconds for large file uploads
+        proxyTimeout: 120000,
+        configure: (proxy, _options) => {
+          proxy.on('error', (err, _req, _res) => {
+            console.log('[Proxy Error]', err);
+          });
+          proxy.on('proxyReq', (proxyReq, req, _res) => {
+            console.log('[Proxy Request]', req.method, req.url, '→', proxyReq.path);
+          });
+          proxy.on('proxyRes', (proxyRes, req, _res) => {
+            console.log('[Proxy Response]', req.url, '←', proxyRes.statusCode);
+          });
+        },
       },
     },
   },

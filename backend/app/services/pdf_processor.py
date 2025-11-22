@@ -401,23 +401,51 @@ class PDFProcessor:
                         f"Ratio: {page_compression_ratio:.1f}% reduction"
                     )
                 else:
-                    # Insert without compression (original behavior)
+                    # "Non-compressed" mode: Use high-quality JPEG (95%) instead of raw PNG
+                    # This prevents timeouts from massive PNG files while maintaining quality
+                    if img.mode == 'RGBA':
+                        # Create white background for RGBA images
+                        background = Image.new('RGB', img.size, (255, 255, 255))
+                        background.paste(img, mask=img.split()[3])
+                        img = background
+                        logger.debug(f"Page {idx + 1}: Converted RGBA to RGB with white background")
+                    elif img.mode == 'LA':
+                        img = img.convert('L')
+                        logger.debug(f"Page {idx + 1}: Converted LA to L (grayscale)")
+                    elif img.mode not in ('RGB', 'L'):
+                        img = img.convert('RGB')
+                        logger.debug(f"Page {idx + 1}: Converted {img.mode} to RGB")
+                    
+                    # Use high-quality JPEG (95%) for "non-compressed" mode
+                    jpeg_buffer = io.BytesIO()
+                    img.save(jpeg_buffer, format='JPEG', quality=95, optimize=True)
+                    jpeg_data = jpeg_buffer.getvalue()
+                    
+                    # Track size
+                    compressed_size = len(jpeg_data)
+                    total_compressed_size += compressed_size
+                    
+                    # Insert high-quality JPEG
                     page.insert_image(
                         fitz.Rect(0, 0, page_width, page_height),
-                        filename=str(image_path)
+                        stream=jpeg_data
                     )
                     
-                    # Track uncompressed statistics
+                    # Track statistics
                     page_statistics.append({
                         'page_number': idx + 1,
                         'original_size': original_size,
-                        'compressed_size': original_size,
-                        'compression_ratio': 0,
+                        'compressed_size': compressed_size,
+                        'compression_ratio': (1 - compressed_size / original_size) * 100 if original_size > 0 else 0,
                         'dimensions': f"{img_width}x{img_height}",
                         'mode': img.mode
                     })
                     
-                    logger.debug(f"Added page {idx + 1}: {image_path.name} (uncompressed)")
+                    logger.info(
+                        f"Page {idx + 1}: High-quality JPEG (95%) - "
+                        f"Original: {original_size:,} bytes, "
+                        f"Size: {compressed_size:,} bytes"
+                    )
             
             # Save PDF
             doc.save(pdf_path)
@@ -479,15 +507,33 @@ class PDFProcessor:
                     f"pdf_compilation_pages={len(page_statistics)}"
                 )
             else:
-                # Log statistics for uncompressed export
-                logger.info(
-                    f"PDF compiled without compression: {len(page_statistics)} pages, "
-                    f"Final size: {final_pdf_size:,} bytes ({final_pdf_size / 1024 / 1024:.2f} MB)"
-                )
+                # Log statistics for high-quality (non-compressed) export
+                if total_original_size > 0 and total_compressed_size > 0:
+                    overall_compression_ratio = (1 - total_compressed_size / total_original_size) * 100
+                    logger.info(
+                        f"PDF compiled with high-quality JPEG (95%): {len(page_statistics)} pages"
+                    )
+                    logger.info(
+                        f"Total original size: {total_original_size:,} bytes ({total_original_size / 1024 / 1024:.2f} MB)"
+                    )
+                    logger.info(
+                        f"Total size: {total_compressed_size:,} bytes ({total_compressed_size / 1024 / 1024:.2f} MB)"
+                    )
+                    logger.info(
+                        f"Final PDF size: {final_pdf_size:,} bytes ({final_pdf_size / 1024 / 1024:.2f} MB)"
+                    )
+                    logger.info(
+                        f"Size reduction: {overall_compression_ratio:.1f}% (from PNG to JPEG 95%)"
+                    )
+                else:
+                    logger.info(
+                        f"PDF compiled: {len(page_statistics)} pages, "
+                        f"Final size: {final_pdf_size:,} bytes ({final_pdf_size / 1024 / 1024:.2f} MB)"
+                    )
                 logger.info(
                     f"METRICS: pdf_compilation_final_size={final_pdf_size} "
                     f"pdf_compilation_pages={len(page_statistics)} "
-                    f"pdf_compilation_compressed=false"
+                    f"pdf_compilation_quality=high"
                 )
             
             logger.info(f"Successfully compiled PDF: {pdf_path}")

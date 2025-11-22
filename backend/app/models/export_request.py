@@ -1,23 +1,18 @@
 """Export request model."""
 from typing import List, Optional
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
-class TextElement(BaseModel):
-    """Text element to be added to the PDF."""
+class ExportPageData(BaseModel):
+    """Page data for export with base64-encoded image."""
     
-    text: str
-    x: float
-    y: float
-    font_size: float
-    color: str
-    font_family: Optional[str] = None
+    page_number: int = Field(..., description="Page number (1-indexed)")
+    image_data: str = Field(..., description="Base64-encoded PNG image data")
 
 
 class ExportRequest(BaseModel):
     """Request for exporting edited document."""
     
-    session_id: str
-    document_id: str
-    text_elements: Optional[List[TextElement]] = None
-    compression_quality: Optional[int] = 85
+    document_id: str = Field(..., description="Document ID")
+    pages: List[ExportPageData] = Field(..., description="List of pages with image data")
+    compress: bool = Field(default=True, description="Whether to compress the PDF")

@@ -3,7 +3,11 @@ from pydantic import BaseModel
 
 
 class InpaintResponse(BaseModel):
-    """Response from inpainting operation."""
+    """Response from patch-based inpainting operation."""
     
-    result_url: str
+    patch_url: str
+    patch_x: int
+    patch_y: int
+    patch_width: int
+    patch_height: int
     processing_time: float

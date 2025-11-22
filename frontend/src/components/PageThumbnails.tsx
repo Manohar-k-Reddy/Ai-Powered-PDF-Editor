@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Page } from '../types';
 import { PERFORMANCE_CONSTRAINTS } from '../utils/constants';
+import { getAbsoluteApiUrl } from '../utils/urlHelper';
 import './PageThumbnails.css';
 
 interface PageThumbnailsProps {
@@ -34,7 +35,7 @@ const PageThumbnails = ({ pages, currentPageNumber, onPageSelect }: PageThumbnai
 
         // Preload the image
         const img = new Image();
-        img.src = page.thumbnailUrl;
+        img.src = getAbsoluteApiUrl(page.thumbnailUrl);
         
         await new Promise<void>((resolve) => {
           img.onload = () => {
@@ -122,7 +123,7 @@ const PageThumbnails = ({ pages, currentPageNumber, onPageSelect }: PageThumbnai
                 
                 {isLoaded && (
                   <img
-                    src={page.thumbnailUrl}
+                    src={getAbsoluteApiUrl(page.thumbnailUrl)}
                     alt={`Page ${page.pageNumber}`}
                     className="thumbnail-image"
                     loading="lazy"

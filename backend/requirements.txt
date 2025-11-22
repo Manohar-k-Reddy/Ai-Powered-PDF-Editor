@@ -3,7 +3,7 @@ uvicorn[standard]==0.27.0
 gunicorn==21.2.0
 pymupdf==1.23.8
 pillow==10.2.0
-onnxruntime==1.16.3
+onnxruntime==1.17.1
 aiofiles==23.2.1
 python-multipart==0.0.6
 python-dotenv==1.0.0
@@ -15,3 +15,5 @@ opencensus-ext-azure==1.1.13
 opencensus-ext-requests==0.8.0
 opencensus-ext-logging==0.1.1
 azure-storage-blob==12.19.0
+pytest==8.0.0
+pytest-asyncio==0.23.5

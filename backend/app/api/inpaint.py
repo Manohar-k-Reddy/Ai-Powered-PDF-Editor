@@ -28,8 +28,8 @@ print("=" * 60)
 
 try:
     # Get the absolute path to the model file
-    # The model should be in backend/models/lama.onnx
-    current_dir = Path(__file__).parent.parent.parent  # Go up to backend directory
+    # The model is in backend/app/models/lama.onnx (same directory as data models)
+    current_dir = Path(__file__).parent.parent  # Go up to app directory
     model_path = current_dir / "models" / "lama.onnx"
     
     print(f"Looking for LaMa model at: {model_path}")
@@ -130,8 +130,6 @@ async def inpaint_page(request: InpaintRequest) -> InpaintResponse:
                 detail=f"Document {request.document_id} not found. Please upload a document first."
             )
         
-        session_path = session_manager.get_session_path(session_id)
-        
         # Decode base64 mask image
         try:
             mask_bytes = base64.b64decode(request.mask_data)
@@ -144,70 +142,89 @@ async def inpaint_page(request: InpaintRequest) -> InpaintResponse:
                 detail="Invalid mask data. Please provide a valid base64-encoded image."
             )
         
-        # ALWAYS use the original page from "pages" directory
-        # This is critical for non-destructive workflow
+        # Download original page from blob storage
         page_filename = f"page_{request.page_number:03d}.png"
-        page_path = session_path / "pages" / page_filename
         
-        logger.info(f"Using ORIGINAL page as base: {page_path}")
-        
-        if not page_path.exists():
-            logger.warning(f"Page not found: {page_path}")
+        try:
+            page_data = session_manager.download_file_from_session(
+                session_id=session_id,
+                subdirectory="pages",
+                filename=page_filename
+            )
+            logger.info(f"Downloaded ORIGINAL page from blob storage: {page_filename}")
+        except Exception as e:
+            logger.warning(f"Page not found in blob storage: {page_filename}")
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Page {request.page_number} not found for document {request.document_id}."
             )
         
-        # Save mask to temporary location
-        masks_dir = session_path / "masks"
-        masks_dir.mkdir(exist_ok=True)
-        
-        mask_filename = f"mask_{request.page_number:03d}.png"
-        mask_path = masks_dir / mask_filename
-        
-        # Convert mask to grayscale if needed and save
-        if mask_image.mode != 'L':
-            mask_image = mask_image.convert('L')
-        mask_image.save(mask_path, "PNG")
-        
-        logger.info(f"Saved mask to: {mask_path}")
-        
-        # Create patches directory in session path
-        patches_dir = session_path / "patches"
-        patches_dir.mkdir(exist_ok=True)
-        
-        # Generate unique patch filename with timestamp
+        # Use temporary directory for processing
+        import tempfile
         import time
-        timestamp = int(time.time() * 1000)  # milliseconds for uniqueness
-        patch_filename = f"patch_{request.page_number:03d}_{timestamp}.png"
-        patch_path = patches_dir / patch_filename
         
-        logger.info(f"Patch will be saved to: {patch_path}")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp_path = Path(temp_dir)
+            
+            # Save page to temp file
+            page_path = temp_path / page_filename
+            with open(page_path, 'wb') as f:
+                f.write(page_data)
+            
+            # Save mask to temp file
+            mask_filename = f"mask_{request.page_number:03d}.png"
+            mask_path = temp_path / mask_filename
+            
+            # Convert mask to grayscale if needed and save
+            if mask_image.mode != 'L':
+                mask_image = mask_image.convert('L')
+            mask_image.save(mask_path, "PNG")
+            
+            logger.info(f"Saved mask to temp: {mask_path}")
+            
+            # Generate unique patch filename with timestamp
+            timestamp = int(time.time() * 1000)  # milliseconds for uniqueness
+            patch_filename = f"patch_{request.page_number:03d}_{timestamp}.png"
+            patch_path = temp_path / patch_filename
+            
+            logger.info(f"Patch will be saved to temp: {patch_path}")
+            
+            # Call InpaintingService.inpaint_patch() with original image and mask
+            logger.info("Starting patch-based inpainting process...")
+            result = inpainting_service.inpaint_patch(
+                image_path=str(page_path),
+                mask_path=str(mask_path),
+                output_path=str(patch_path)
+            )
+            
+            # Upload patch to blob storage
+            with open(patch_path, 'rb') as f:
+                patch_data = f.read()
+                session_manager.upload_file_to_session(
+                    session_id=session_id,
+                    subdirectory="patches",
+                    filename=patch_filename,
+                    data=patch_data
+                )
+            
+            logger.info(f"Uploaded patch to blob storage: {patch_filename}")
         
-        # Call InpaintingService.inpaint_patch() with original image and mask
-        logger.info("Starting patch-based inpainting process...")
-        result = inpainting_service.inpaint_patch(
-            image_path=str(page_path),
-            mask_path=str(mask_path),
-            output_path=str(patch_path)
-        )
-        
-        logger.info(
-            f"Patch-based inpainting completed in {result['processing_time']:.3f} seconds. "
-            f"Patch saved to: {result['patch_path']}"
-        )
-        
-        # Return InpaintResponse with patch URL and coordinates
-        patch_url = f"/api/patches/{request.document_id}/{request.page_number}/{patch_filename}"
-        
-        return InpaintResponse(
-            patch_url=patch_url,
-            patch_x=result['x'],
-            patch_y=result['y'],
-            patch_width=result['width'],
-            patch_height=result['height'],
-            processing_time=result['processing_time']
-        )
+            logger.info(
+                f"Patch-based inpainting completed in {result['processing_time']:.3f} seconds. "
+                f"Patch uploaded to blob storage"
+            )
+            
+            # Return InpaintResponse with patch URL and coordinates
+            patch_url = f"/api/patches/{request.document_id}/{request.page_number}/{patch_filename}"
+            
+            return InpaintResponse(
+                patch_url=patch_url,
+                patch_x=result['x'],
+                patch_y=result['y'],
+                patch_width=result['width'],
+                patch_height=result['height'],
+                processing_time=result['processing_time']
+            )
         
     except HTTPException:
         # Re-raise HTTP exceptions

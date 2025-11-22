@@ -15,19 +15,31 @@ class BlobStorageService:
     sessions/{session_id}/{filename}
     """
     
-    def __init__(self):
+    def __init__(self, test_mode: bool = False):
         """
         Initialize BlobStorageService with connection string from environment.
         
+        Args:
+            test_mode: If True, skip Azure connection (for testing)
+        
         Raises:
-            ValueError: If AZURE_STORAGE_CONNECTION_STRING is not set
+            ValueError: If AZURE_STORAGE_CONNECTION_STRING is not set (unless test_mode=True)
         """
+        self.test_mode = test_mode
         connection_string = os.getenv('AZURE_STORAGE_CONNECTION_STRING')
         
-        if not connection_string:
+        if not connection_string and not test_mode:
             raise ValueError(
                 "AZURE_STORAGE_CONNECTION_STRING environment variable is not set"
             )
+        
+        if test_mode:
+            # In test mode, use in-memory storage
+            self.blob_service_client = None
+            self.container_name = 'sessions'
+            self._test_storage = {}  # In-memory storage for tests
+            logger.info("BlobStorageService initialized in TEST MODE")
+            return
         
         try:
             self.blob_service_client = BlobServiceClient.from_connection_string(
@@ -92,6 +104,12 @@ class BlobStorageService:
         """
         blob_path = f"sessions/{session_id}/{filename}"
         
+        if self.test_mode:
+            # Store in memory for tests
+            self._test_storage[blob_path] = data
+            logger.debug(f"[TEST MODE] Uploaded file: {blob_path} ({len(data)} bytes)")
+            return blob_path
+        
         try:
             blob_client = self.blob_service_client.get_blob_client(
                 container=self.container_name,
@@ -136,6 +154,14 @@ class BlobStorageService:
         """
         blob_path = f"sessions/{session_id}/{filename}"
         
+        if self.test_mode:
+            # Retrieve from memory for tests
+            if blob_path not in self._test_storage:
+                raise ResourceNotFoundError(f"[TEST MODE] Blob not found: {blob_path}")
+            data = self._test_storage[blob_path]
+            logger.debug(f"[TEST MODE] Downloaded file: {blob_path} ({len(data)} bytes)")
+            return data
+        
         try:
             blob_client = self.blob_service_client.get_blob_client(
                 container=self.container_name,
@@ -178,6 +204,15 @@ class BlobStorageService:
         """
         prefix = f"sessions/{session_id}/"
         deleted_count = 0
+        
+        if self.test_mode:
+            # Delete from memory for tests
+            keys_to_delete = [k for k in self._test_storage.keys() if k.startswith(prefix)]
+            for key in keys_to_delete:
+                del self._test_storage[key]
+                deleted_count += 1
+            logger.debug(f"[TEST MODE] Deleted session {session_id}: {deleted_count} blobs")
+            return deleted_count
         
         try:
             container_client = self.blob_service_client.get_container_client(
@@ -229,6 +264,16 @@ class BlobStorageService:
         """
         prefix = f"sessions/{session_id}/"
         filenames = []
+        
+        if self.test_mode:
+            # List from memory for tests
+            for key in self._test_storage.keys():
+                if key.startswith(prefix):
+                    filename = key[len(prefix):]
+                    if filename:
+                        filenames.append(filename)
+            logger.debug(f"[TEST MODE] Listed {len(filenames)} files for session {session_id}")
+            return filenames
         
         try:
             container_client = self.blob_service_client.get_container_client(

@@ -7,8 +7,20 @@ interface RetryableAxiosRequestConfig extends InternalAxiosRequestConfig {
 }
 
 // Create Axios instance with base URL configuration
+// In production, use the Azure backend URL directly
+// In development, use the proxy (which will forward to Azure or localhost)
+const getBaseURL = () => {
+  // Check if we're in production (Vercel)
+  if (import.meta.env.PROD && import.meta.env.VITE_API_URL) {
+    // Production: Use Azure backend directly with /api prefix
+    return `${import.meta.env.VITE_API_URL}/api`;
+  }
+  // Development: Use relative URLs (proxy will forward to backend)
+  return '/api';
+};
+
 const api = axios.create({
-  baseURL: '/api',
+  baseURL: getBaseURL(),
   timeout: 30000, // 30 seconds for inpainting operations
   headers: {
     'Content-Type': 'application/json',

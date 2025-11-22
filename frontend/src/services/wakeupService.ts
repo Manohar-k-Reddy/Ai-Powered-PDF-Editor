@@ -45,18 +45,25 @@ export class WakeupService {
     this.wakeupCalled = true;
     
     try {
-      const healthUrl = `${config.apiBaseUrl}/health`;
+      // Use /api/health to go through the proxy in development
+      const healthUrl = config.apiBaseUrl ? `${config.apiBaseUrl}/health` : '/api/health';
       
       if (config.enableDebug) {
         console.log('[WakeupService] Sending wake-up ping to:', healthUrl);
       }
       
-      // Fire-and-forget request with no-cors mode
-      // We don't wait for the response or handle it
-      fetch(healthUrl, {
+      // Fire-and-forget request with no-cors mode for external URLs
+      // Use regular fetch for proxy URLs
+      const fetchOptions: RequestInit = {
         method: 'GET',
-        mode: 'no-cors', // Don't wait for response
-      }).catch(() => {
+      };
+      
+      // Only use no-cors for external URLs (when apiBaseUrl is set)
+      if (config.apiBaseUrl) {
+        fetchOptions.mode = 'no-cors';
+      }
+      
+      fetch(healthUrl, fetchOptions).catch(() => {
         // Silently ignore errors - this is a best-effort optimization
         // The backend will still work even if the wake-up ping fails
       });

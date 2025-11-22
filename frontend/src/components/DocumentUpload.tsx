@@ -92,8 +92,11 @@ const DocumentUpload: React.FC<DocumentUploadProps> = ({ onUploadComplete, onErr
       const formData = new FormData();
       formData.append('file', file);
 
-      // Get backend URL from environment variable
-      const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+      // In development, use proxy (empty string = relative URL)
+      // In production, use Azure backend directly
+      const apiUrl = import.meta.env.PROD && import.meta.env.VITE_API_URL 
+        ? import.meta.env.VITE_API_URL 
+        : '';
       
       const xhr = new XMLHttpRequest();
 

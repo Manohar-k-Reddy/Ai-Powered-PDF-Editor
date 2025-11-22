@@ -109,29 +109,36 @@ async def upload_file(file: UploadFile = File(...)) -> UploadResponse:
         # Create new session
         session_id = session_manager.create_session()
         document_id = str(uuid.uuid4())
-        session_path = session_manager.get_session_path(session_id)
         
         logger.info(f"Created session {session_id} for document {document_id}")
         
-        # Save uploaded file
+        # Save uploaded file to blob storage
         original_filename = Path(file.filename).stem
         file_extension = file_type if file_type != 'jpg' else 'jpg'
-        uploaded_file_path = session_path / f"original.{file_extension}"
         
-        async with aiofiles.open(uploaded_file_path, 'wb') as f:
-            await f.write(file_content)
+        session_manager.upload_file_to_session(
+            session_id=session_id,
+            subdirectory="original",
+            filename=f"original.{file_extension}",
+            data=file_content
+        )
         
         # Save metadata with original filename
+        import datetime
         metadata = {
             'original_filename': original_filename,
             'file_type': file_type,
-            'uploaded_at': str(Path(uploaded_file_path).stat().st_mtime)
+            'uploaded_at': datetime.datetime.now().isoformat()
         }
-        metadata_path = session_path / "metadata.json"
-        async with aiofiles.open(metadata_path, 'w') as f:
-            await f.write(json.dumps(metadata))
+        metadata_json = json.dumps(metadata).encode('utf-8')
+        session_manager.upload_file_to_session(
+            session_id=session_id,
+            subdirectory="metadata",
+            filename="metadata.json",
+            data=metadata_json
+        )
         
-        logger.info(f"Saved uploaded file: {uploaded_file_path}")
+        logger.info(f"Saved uploaded file to blob storage")
         
         # Process file based on type
         pages: List[PageInfo] = []
@@ -139,15 +146,15 @@ async def upload_file(file: UploadFile = File(...)) -> UploadResponse:
         if file_type == 'pdf':
             # Convert PDF to images
             pages = await process_pdf(
-                session_path,
-                uploaded_file_path,
+                session_id,
+                file_content,
                 document_id
             )
         else:
             # Process single image file
             pages = await process_image(
-                session_path,
-                uploaded_file_path,
+                session_id,
+                file_content,
                 document_id,
                 file_type
             )
@@ -192,56 +199,88 @@ async def upload_file(file: UploadFile = File(...)) -> UploadResponse:
 
 
 async def process_pdf(
-    session_path: Path,
-    pdf_path: Path,
+    session_id: str,
+    pdf_content: bytes,
     document_id: str
 ) -> List[PageInfo]:
     """
     Process PDF file: convert to images and generate thumbnails.
     
     Args:
-        session_path: Path to session directory
-        pdf_path: Path to uploaded PDF file
+        session_id: Session UUID
+        pdf_content: PDF file content as bytes
         document_id: UUID of the document
         
     Returns:
         List[PageInfo]: Information about converted pages
     """
-    pages_dir = session_path / "pages"
-    thumbnails_dir = session_path / "thumbnails"
+    import tempfile
+    import os
     
-    # Convert PDF to images
-    page_infos = pdf_processor.convert_pdf_to_images(
-        pdf_path=str(pdf_path),
-        output_dir=str(pages_dir),
-        dpi=300
-    )
-    
-    # Generate thumbnails for each page
-    for page_info in page_infos:
-        page_filename = f"page_{page_info.page_number:03d}.png"
-        thumb_filename = f"thumb_{page_info.page_number:03d}.png"
+    # Create temporary directory for processing
+    with tempfile.TemporaryDirectory() as temp_dir:
+        temp_path = Path(temp_dir)
+        pdf_path = temp_path / "original.pdf"
+        pages_dir = temp_path / "pages"
+        thumbnails_dir = temp_path / "thumbnails"
+        pages_dir.mkdir()
+        thumbnails_dir.mkdir()
         
-        page_path = pages_dir / page_filename
-        thumb_path = thumbnails_dir / thumb_filename
+        # Write PDF to temp file
+        async with aiofiles.open(pdf_path, 'wb') as f:
+            await f.write(pdf_content)
         
-        pdf_processor.generate_thumbnail(
-            image_path=str(page_path),
-            output_path=str(thumb_path),
-            max_width=150
+        # Convert PDF to images
+        page_infos = pdf_processor.convert_pdf_to_images(
+            pdf_path=str(pdf_path),
+            output_dir=str(pages_dir),
+            dpi=300
         )
         
-        # Update URLs with actual document_id
-        page_info.image_url = f"/api/pages/{document_id}/{page_info.page_number}"
-        page_info.thumbnail_url = f"/api/thumbnails/{document_id}/{page_info.page_number}"
-    
-    logger.info(f"Processed PDF: {len(page_infos)} pages converted")
-    return page_infos
+        # Generate thumbnails and upload to blob storage
+        for page_info in page_infos:
+            page_filename = f"page_{page_info.page_number:03d}.png"
+            thumb_filename = f"thumb_{page_info.page_number:03d}.png"
+            
+            page_path = pages_dir / page_filename
+            thumb_path = thumbnails_dir / thumb_filename
+            
+            pdf_processor.generate_thumbnail(
+                image_path=str(page_path),
+                output_path=str(thumb_path),
+                max_width=150
+            )
+            
+            # Upload page and thumbnail to blob storage
+            async with aiofiles.open(page_path, 'rb') as f:
+                page_data = await f.read()
+                session_manager.upload_file_to_session(
+                    session_id=session_id,
+                    subdirectory="pages",
+                    filename=page_filename,
+                    data=page_data
+                )
+            
+            async with aiofiles.open(thumb_path, 'rb') as f:
+                thumb_data = await f.read()
+                session_manager.upload_file_to_session(
+                    session_id=session_id,
+                    subdirectory="thumbnails",
+                    filename=thumb_filename,
+                    data=thumb_data
+                )
+            
+            # Update URLs with actual document_id
+            page_info.image_url = f"/api/pages/{document_id}/{page_info.page_number}"
+            page_info.thumbnail_url = f"/api/thumbnails/{document_id}/{page_info.page_number}"
+        
+        logger.info(f"Processed PDF: {len(page_infos)} pages converted and uploaded to blob storage")
+        return page_infos
 
 
 async def process_image(
-    session_path: Path,
-    image_path: Path,
+    session_id: str,
+    image_content: bytes,
     document_id: str,
     file_type: str
 ) -> List[PageInfo]:
@@ -249,47 +288,72 @@ async def process_image(
     Process single image file: save as page and generate thumbnail.
     
     Args:
-        session_path: Path to session directory
-        image_path: Path to uploaded image file
+        session_id: Session UUID
+        image_content: Image file content as bytes
         document_id: UUID of the document
         file_type: Type of image (jpg or png)
         
     Returns:
         List[PageInfo]: Information about the single page
     """
-    pages_dir = session_path / "pages"
-    thumbnails_dir = session_path / "thumbnails"
+    import tempfile
+    import io
     
-    # Copy/convert image to pages directory as PNG
-    page_filename = "page_001.png"
-    page_path = pages_dir / page_filename
-    
-    # Open and save as PNG to ensure consistent format
-    img = Image.open(image_path)
-    img.save(page_path, "PNG")
-    
-    # Get image dimensions
-    width, height = img.size
-    
-    # Generate thumbnail
-    thumb_filename = "thumb_001.png"
-    thumb_path = thumbnails_dir / thumb_filename
-    
-    pdf_processor.generate_thumbnail(
-        image_path=str(page_path),
-        output_path=str(thumb_path),
-        max_width=150
-    )
-    
-    # Create PageInfo (images uploaded directly are not scanned documents)
-    page_info = PageInfo(
-        page_number=1,
-        image_url=f"/api/pages/{document_id}/1",
-        thumbnail_url=f"/api/thumbnails/{document_id}/1",
-        width=width,
-        height=height,
-        is_scanned=False
-    )
-    
-    logger.info(f"Processed image: {width}x{height}px")
-    return [page_info]
+    # Create temporary directory for processing
+    with tempfile.TemporaryDirectory() as temp_dir:
+        temp_path = Path(temp_dir)
+        image_path = temp_path / f"original.{file_type}"
+        page_filename = "page_001.png"
+        thumb_filename = "thumb_001.png"
+        page_path = temp_path / page_filename
+        thumb_path = temp_path / thumb_filename
+        
+        # Write image to temp file
+        async with aiofiles.open(image_path, 'wb') as f:
+            await f.write(image_content)
+        
+        # Open and save as PNG to ensure consistent format
+        img = Image.open(image_path)
+        img.save(page_path, "PNG")
+        
+        # Get image dimensions
+        width, height = img.size
+        
+        # Generate thumbnail
+        pdf_processor.generate_thumbnail(
+            image_path=str(page_path),
+            output_path=str(thumb_path),
+            max_width=150
+        )
+        
+        # Upload page and thumbnail to blob storage
+        async with aiofiles.open(page_path, 'rb') as f:
+            page_data = await f.read()
+            session_manager.upload_file_to_session(
+                session_id=session_id,
+                subdirectory="pages",
+                filename=page_filename,
+                data=page_data
+            )
+        
+        async with aiofiles.open(thumb_path, 'rb') as f:
+            thumb_data = await f.read()
+            session_manager.upload_file_to_session(
+                session_id=session_id,
+                subdirectory="thumbnails",
+                filename=thumb_filename,
+                data=thumb_data
+            )
+        
+        # Create PageInfo (images uploaded directly are not scanned documents)
+        page_info = PageInfo(
+            page_number=1,
+            image_url=f"/api/pages/{document_id}/1",
+            thumbnail_url=f"/api/thumbnails/{document_id}/1",
+            width=width,
+            height=height,
+            is_scanned=False
+        )
+        
+        logger.info(f"Processed image: {width}x{height}px and uploaded to blob storage")
+        return [page_info]

@@ -6,6 +6,7 @@ import { CANVAS_CONSTRAINTS, ERROR_MESSAGES } from '../utils/constants';
 import { throttle } from '../utils/performance';
 import { useHistory } from '../hooks/useHistory';
 import { documentAnalyzer } from '../services/documentAnalyzer';
+import { getAbsoluteApiUrl } from '../utils/urlHelper';
 import { RealisticText } from './RealisticText';
 import Toolbar from './Toolbar';
 import Toast from './Toast';
@@ -83,6 +84,7 @@ const PatternStroke = ({ points, brushSize, patternImage }: PatternStrokeProps) 
 
 interface CanvasEditorProps {
   page: Page;
+  sessionId?: string;
   onPageModified?: (page: Page) => void;
   onExport?: () => void;
   isExporting?: boolean;
@@ -94,6 +96,7 @@ interface CanvasEditorProps {
 
 const CanvasEditor = ({
   page,
+  sessionId,
   onPageModified: _onPageModified,
   onExport,
   isExporting = false,
@@ -191,8 +194,11 @@ const CanvasEditor = ({
     // Use saved imageUrl if available (for inpainted images), otherwise use page.imageUrl
     const imageUrlToLoad = savedState?.imageUrl || page.imageUrl;
     
+    // Convert relative URLs to absolute URLs pointing to Azure backend
+    const absoluteUrl = getAbsoluteApiUrl(imageUrlToLoad);
+    
     // Add cache-busting timestamp to prevent stale cache issues
-    const cacheBustUrl = `${imageUrlToLoad}?t=${Date.now()}`;
+    const cacheBustUrl = `${absoluteUrl}?t=${Date.now()}`;
     
     console.log('[CanvasEditor] Loading image:', cacheBustUrl);
     
@@ -1104,8 +1110,14 @@ const CanvasEditor = ({
       const urlParts = page.imageUrl.split('/');
       const documentId = urlParts[3]; // Index 3 is always the document_id
 
+      // Validate sessionId is available
+      if (!sessionId) {
+        throw new Error('Session ID is required for inpainting');
+      }
+
       // Call patch-based inpainting API
       const response = await api.post('/inpaint', {
+        session_id: sessionId,
         document_id: documentId,
         page_number: page.pageNumber,
         mask_data: maskBase64,
@@ -1118,7 +1130,10 @@ const CanvasEditor = ({
 
       // Load the patch image
       const patchImg = new window.Image();
-      const cacheBustUrl = `${patch_url}?t=${Date.now()}`;
+      
+      // Convert relative URLs to absolute URLs pointing to Azure backend
+      const absolutePatchUrl = getAbsoluteApiUrl(patch_url);
+      const cacheBustUrl = `${absolutePatchUrl}?t=${Date.now()}`;
       
       console.log('[CanvasEditor] Loading patch image:', cacheBustUrl);
       patchImg.crossOrigin = 'anonymous';
