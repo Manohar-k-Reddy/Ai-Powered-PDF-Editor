@@ -49,5 +49,5 @@ ENV/
 /sessions/
 
 # AI Models (too large for git)
-/models/
+
 *.onnx
