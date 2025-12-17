@@ -1,0 +1,195 @@
+/* Mobile ThumbnailStrip Component Styles - Pixel Perfect Design from Reference */
+/* Warm beige theme with rounded corners and shadows */
+
+.thumbnail-strip {
+  width: 100%;
+  background-color: #F3EFE8; /* --bg-top from reference */
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  scroll-behavior: smooth;
+  padding: 16px 16px 8px 16px;
+  position: relative;
+  z-index: 20;
+}
+
+/* Hide scrollbar but keep functionality */
+.thumbnail-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.thumbnail-strip {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.thumbnail-strip-content {
+  display: flex;
+  gap: 16px;
+  align-items: flex-end; /* Align to bottom so active thumbnail extends upward */
+  height: 140px; /* Increased to accommodate larger active thumbnail */
+  padding: 0 4px;
+  min-width: min-content;
+}
+
+.thumbnail-strip-item {
+  position: relative;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: transform 0.2s ease, opacity 0.2s ease;
+  outline: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+/* Touch feedback */
+.thumbnail-strip-item:active {
+  transform: scale(0.95);
+}
+
+/* Non-active thumbnails - smaller and faded */
+.thumbnail-strip-item:not(.active) {
+  opacity: 0.7;
+}
+
+.thumbnail-strip-item:not(.active):hover {
+  opacity: 1;
+}
+
+/* Active thumbnail styling - larger */
+.thumbnail-strip-item.active {
+  opacity: 1;
+  z-index: 10;
+}
+
+/* Default thumbnail wrapper - for non-active (smaller) */
+.thumbnail-strip-image-wrapper {
+  width: 64px;
+  height: 80px;
+  border-radius: 8px;
+  overflow: hidden;
+  background-color: #ffffff;
+  border: 2px solid transparent;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+  transition: all 0.25s ease;
+}
+
+/* Active thumbnail - MUCH LARGER with brown border */
+.thumbnail-strip-item.active .thumbnail-strip-image-wrapper {
+  width: 88px !important;
+  height: 112px !important;
+  border-radius: 12px !important;
+  border: 3px solid #6D5043 !important;
+  box-shadow: 0 4px 12px rgba(109, 80, 67, 0.3) !important;
+}
+
+.thumbnail-strip-image {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+/* Active thumbnail image slightly faded like reference */
+.thumbnail-strip-item.active .thumbnail-strip-image {
+  opacity: 0.9;
+}
+
+/* Page indicator badge - positioned top-left of NON-ACTIVE thumbnail */
+.page-indicator-badge {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  background-color: #374151; /* gray-800 */
+  color: #ffffff;
+  font-size: 9px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 6px;
+  opacity: 0.9;
+  z-index: 10;
+  font-family: var(--font-body);
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* "PAGE X" label below active thumbnail only */
+.thumbnail-strip-label {
+  font-size: 10px;
+  font-weight: 700;
+  color: #6D5043; /* text-theme-brown */
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  font-family: var(--font-body);
+  text-align: center;
+  white-space: nowrap;
+  margin-top: 4px;
+}
+
+/* Focus styles for accessibility */
+.thumbnail-strip-item:focus-visible .thumbnail-strip-image-wrapper {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 2px;
+}
+
+/* Remove hover effects on touch devices */
+@media (hover: none) {
+  .thumbnail-strip-item:hover {
+    opacity: 0.7;
+  }
+  
+  .thumbnail-strip-item.active:hover {
+    opacity: 1;
+  }
+}
+
+/* Accessibility - Reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  .thumbnail-strip {
+    scroll-behavior: auto;
+  }
+  
+  .thumbnail-strip-item,
+  .thumbnail-strip-image-wrapper {
+    transition: none;
+  }
+}
+
+/* Landscape mode adjustments */
+@media (max-width: 1366px) and (orientation: landscape) {
+  .thumbnail-strip {
+    padding: 8px 12px 4px 12px;
+  }
+  
+  .thumbnail-strip-content {
+    height: 80px;
+    gap: 12px;
+  }
+  
+  .thumbnail-strip-item:not(.active) .thumbnail-strip-image-wrapper {
+    width: 60px;
+    height: 72px;
+  }
+  
+  .thumbnail-strip-item.active .thumbnail-strip-image-wrapper {
+    width: 72px;
+    height: 96px;
+  }
+  
+  .page-indicator-badge {
+    font-size: 8px;
+    padding: 2px 4px;
+  }
+  
+  .thumbnail-strip-label {
+    font-size: 8px;
+  }
+}
+
+/* Hide on desktop (1367px and up) - tablets including iPad Pro use mobile layout */
+@media (min-width: 1367px) {
+  .thumbnail-strip {
+    display: none;
+  }
+}

@@ -26,6 +26,7 @@ tmp/
 test_output/
 *.pdf
 !backend/models/*.pdf
+temp-text-rendering/
 
 # Python
 __pycache__/

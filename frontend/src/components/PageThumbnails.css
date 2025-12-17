@@ -7,7 +7,7 @@
 
 /* Note: Mobile and tablet styles are defined in App.css */
 /* Desktop styles only */
-@media (min-width: 1024px) {
+@media (min-width: 1367px) {
   .page-thumbnails {
     flex-direction: column;
     width: 256px;
@@ -26,17 +26,39 @@
 }
 
 .sidebar-title {
-  font-family: var(--font-display);
-  font-size: 1.875rem;
-  color: var(--text-primary);
+  font-family: 'Caveat', 'Dancing Script', cursive;
+  font-size: 2.25rem;
+  font-weight: 700;
+  color: transparent;
   margin: 0;
   line-height: 1.2;
+  background: linear-gradient(135deg, #6D5043 0%, #8B5C42 50%, #A67C5B 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  text-shadow: 1px 1px 2px rgba(109, 80, 67, 0.1);
+  position: relative;
+  display: inline-block;
+}
+
+.sidebar-title::after {
+  content: '';
+  position: absolute;
+  bottom: -2px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 70%;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, #8B5C42, transparent);
+  border-radius: 2px;
 }
 
 .sidebar-subtitle {
-  font-size: 0.875rem;
-  color: var(--text-secondary);
-  margin: -0.25rem 0 0 0;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--brand-primary);
+  margin: 0.25rem 0 0 0;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
 }
 
 .thumbnails-header {
@@ -320,18 +342,18 @@
 }
 
 /* Tablet Responsive Styles */
-@media (min-width: 768px) and (max-width: 1023px) {
+@media (min-width: 768px) and (max-width: 1366px) {
   .page-thumbnails {
     width: 200px;
     padding: 0.75rem;
   }
 
   .sidebar-title {
-    font-size: 1.5rem;
+    font-size: 1.75rem;
   }
 
   .sidebar-subtitle {
-    font-size: 0.75rem;
+    font-size: 0.7rem;
   }
 
   .thumbnails-header h3 {

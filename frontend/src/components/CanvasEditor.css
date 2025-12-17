@@ -31,8 +31,8 @@
   min-height: 0;
 }
 
-/* Mobile-specific canvas adjustments */
-@media (max-width: 767px) {
+/* Mobile/Tablet-specific canvas adjustments (up to 1023px) */
+@media (max-width: 1366px) {
   .canvas-editor {
     /* On mobile, toolbar is fixed, so canvas takes full height */
     height: 100%;
@@ -47,8 +47,8 @@
   }
 }
 
-/* Desktop layout */
-@media (min-width: 768px) {
+/* Desktop layout (1024px and up) */
+@media (min-width: 1367px) {
   .canvas-editor {
     flex-direction: row;
   }
@@ -56,6 +56,20 @@
   .canvas-container {
     padding-bottom: 0;
   }
+}
+
+/* Hidden input for mobile keyboard - positioned off-screen but accessible */
+.mobile-text-input {
+  position: absolute !important;
+  left: -9999px !important;
+  top: -9999px !important;
+  opacity: 0 !important;
+  width: 1px !important;
+  height: 1px !important;
+  border: none !important;
+  outline: none !important;
+  /* Prevent iOS zoom on focus */
+  font-size: 16px !important;
 }
 
 /* Error Toast for Canvas */

@@ -63,11 +63,8 @@ class SessionManager:
             }
             metadata_json = json.dumps(metadata).encode('utf-8')
             
-            # Store in a special metadata subdirectory
-            self.blob_storage.blob_service_client.get_blob_client(
-                container=self.blob_storage.container_name,
-                blob=f"{session_id}/metadata/session.json"
-            ).upload_blob(metadata_json, overwrite=True)
+            # Use the blob_storage service method which handles dev mode
+            self.blob_storage.upload_file(session_id, "metadata/session.json", metadata_json)
             
             logger.debug(f"Stored session metadata in blob storage for {session_id}")
         except Exception as e:
@@ -96,13 +93,8 @@ class SessionManager:
         
         # Check blob storage for session metadata
         try:
-            blob_client = self.blob_storage.blob_service_client.get_blob_client(
-                container=self.blob_storage.container_name,
-                blob=f"{session_id}/metadata/session.json"
-            )
-            
-            # Try to download metadata
-            data = blob_client.download_blob().readall()
+            # Use the blob_storage service method which handles dev mode
+            data = self.blob_storage.download_file(session_id, "metadata/session.json")
             metadata = json.loads(data.decode('utf-8'))
             
             # Load into memory cache
@@ -144,10 +136,8 @@ class SessionManager:
             }
             metadata_json = json.dumps(metadata).encode('utf-8')
             
-            self.blob_storage.blob_service_client.get_blob_client(
-                container=self.blob_storage.container_name,
-                blob=f"{session_id}/metadata/session.json"
-            ).upload_blob(metadata_json, overwrite=True)
+            # Use the blob_storage service method which handles dev mode
+            self.blob_storage.upload_file(session_id, "metadata/session.json", metadata_json)
             
             logger.debug(f"Updated session access time in blob storage for {session_id}")
         except Exception as e:

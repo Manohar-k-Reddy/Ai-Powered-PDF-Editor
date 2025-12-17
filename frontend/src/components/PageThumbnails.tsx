@@ -73,8 +73,8 @@ const PageThumbnails = ({ pages, currentPageNumber, onPageSelect }: PageThumbnai
     <div className="page-thumbnails">
       {/* Sidebar Branding */}
       <div className="sidebar-branding">
-        <h1 className="sidebar-title">Scribe</h1>
-        <p className="sidebar-subtitle">Artisan Editor</p>
+        <h1 className="sidebar-title">ScanScribe</h1>
+        <p className="sidebar-subtitle">AI PDF Editor</p>
       </div>
 
       <div className="thumbnails-header">

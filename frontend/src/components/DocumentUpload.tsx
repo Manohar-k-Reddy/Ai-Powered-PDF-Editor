@@ -1,6 +1,7 @@
 import React, { useState, useRef, DragEvent, ChangeEvent } from 'react';
 import { FILE_CONSTRAINTS, ERROR_MESSAGES } from '../utils/constants';
 import ProgressBar from './ProgressBar';
+import LoadingOverlay from './LoadingOverlay';
 import './DocumentUpload.css';
 
 interface DocumentUploadProps {
@@ -174,7 +175,10 @@ const DocumentUpload: React.FC<DocumentUploadProps> = ({ onUploadComplete, onErr
   return (
     <div className="document-upload-container">
       <div className="upload-header">
-        <h1 className="upload-title">ScanScribe</h1>
+        <div className="title-wrapper">
+          <h1 className="upload-title">ScanScribe</h1>
+          <span className="beta-tag">BETA</span>
+        </div>
         <p className="upload-subtitle">AI-Powered Document Editor</p>
         <div className="upload-features">
           <div className="feature-item">
@@ -266,6 +270,108 @@ const DocumentUpload: React.FC<DocumentUploadProps> = ({ onUploadComplete, onErr
           <span>{validationError}</span>
         </div>
       )}
+
+      {/* SEO Landing Page Content */}
+      <article className="seo-content">
+        <section className="seo-section seo-hero">
+          <h1>Remove Text from Scanned PDF Online Free</h1>
+          <p>
+            Upload your scanned document and use AI-powered tools to erase unwanted content 
+            while preserving the original paper texture and layout. The best free PDF editor 
+            for scanned documents - no watermark, no sign-up required.
+          </p>
+        </section>
+
+        <section className="seo-section">
+          <h2>How to Delete Handwriting from Scanned Documents</h2>
+          <p>
+            Easily clean up scanned handwritten notes, remove grades from assignments, 
+            or fix typos on bank statements without ruining the paper texture. 
+            Our AI preserves the background lines, paper grain, and noise patterns 
+            for a seamless, undetectable result.
+          </p>
+        </section>
+
+        <section className="seo-section">
+          <h2>Advanced AI Content Removal Technology</h2>
+          <p>
+            Unlike standard OCR tools that break formatting, ScanScribe uses advanced 
+            generative AI technology to seamlessly erase content and intelligently restore 
+            the background. Delete unwanted text, erase signatures, and clean up any 
+            scanned document. It is the best free alternative to Adobe Acrobat for 
+            editing scanned files.
+          </p>
+        </section>
+
+        <section className="seo-section">
+          <h2>Remove Watermarks from PDF and Images</h2>
+          <p>
+            ScanScribe can remove watermarks from PDFs and images using advanced generative AI. 
+            Whether it's a distracting logo, copyright text, or draft watermark, our AI 
+            intelligently erases it while reconstructing the original background. Get clean, 
+            professional-looking documents without any trace of the removed watermark.
+          </p>
+        </section>
+
+        <section className="seo-section">
+          <h2>Add Realistic Handwriting That Looks Authentic</h2>
+          <p>
+            ScanScribe doesn't just remove content - it also adds realistic handwritten text 
+            that is indistinguishable from real handwriting. Our AI automatically matches 
+            the document's ink color, paper texture, and writing style. Add annotations, 
+            fill in forms, or replace text with natural-looking handwriting that blends 
+            perfectly with the original document.
+          </p>
+        </section>
+
+        <section className="seo-section">
+          <h2>Edit Scanned Images with No Watermark</h2>
+          <p>
+            ScanScribe is completely free with no hidden costs. Remove text from images, 
+            erase signatures, delete watermarks, and cleanup documents with no watermark 
+            added to your exports and no sign-up required. Export high-quality PDFs 
+            instantly - your edited documents are ready to use immediately.
+          </p>
+        </section>
+
+        <section className="seo-section">
+          <h2>Why Choose ScanScribe?</h2>
+          <ul className="seo-features-list">
+            <li>✓ 100% Free - No subscription, no hidden fees</li>
+            <li>✓ No Watermark - Clean exports every time</li>
+            <li>✓ No Sign-up Required - Start editing instantly</li>
+            <li>✓ AI-Powered - Advanced generative fill technology</li>
+            <li>✓ Privacy First - Files processed securely, never stored</li>
+            <li>✓ Works on Any Device - Desktop, tablet, and mobile</li>
+          </ul>
+        </section>
+      </article>
+
+      {/* Loading Overlay for Cold Start */}
+      <LoadingOverlay isVisible={isUploading || isLoadingDemo} />
+
+      {/* Feedback Footer */}
+      <footer className="feedback-footer">
+        <div className="feedback-content">
+          <div className="feedback-icon">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>
+            </svg>
+          </div>
+          <div className="feedback-text">
+            <span className="feedback-label">Have feedback or found an issue?</span>
+            <span className="feedback-cta">We'd love to hear from you!</span>
+          </div>
+          <a href="mailto:speed7dev@gmail.com?subject=ScanScribe Feedback" className="feedback-button">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/>
+              <polyline points="22,6 12,13 2,6"/>
+            </svg>
+            Send Feedback
+          </a>
+        </div>
+        <p className="feedback-email">speed7dev@gmail.com</p>
+      </footer>
     </div>
   );
 };

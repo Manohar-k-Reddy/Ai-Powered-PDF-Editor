@@ -5,7 +5,9 @@ import { ToolType, TextFormatting, InpaintingOperation, InpaintedPatch } from '.
 import { CANVAS_CONSTRAINTS, ERROR_MESSAGES } from '../utils/constants';
 import { throttle } from '../utils/performance';
 import { useHistory } from '../hooks/useHistory';
-import { documentAnalyzer } from '../services/documentAnalyzer';
+import { useTouchGestures } from '../hooks/useTouchGestures';
+import { compositeImageService } from '../services/compositeImageService';
+import { localInkSampler } from '../services/localInkSampler';
 import { getAbsoluteApiUrl } from '../utils/urlHelper';
 import { RealisticText } from './RealisticText';
 import Toolbar from './Toolbar';
@@ -85,39 +87,119 @@ const PatternStroke = ({ points, brushSize, patternImage }: PatternStrokeProps) 
 interface CanvasEditorProps {
   page: Page;
   sessionId?: string;
+  documentId?: string;
   onPageModified?: (page: Page) => void;
   onExport?: () => void;
   isExporting?: boolean;
   hasDocument?: boolean;
   onGetFlattenedImage?: (getFlattenFn: () => Promise<string>) => void;
+  onInpaintComplete?: (pageNumber: number, compositeImage: HTMLImageElement) => void;
   savePageState?: (pageNumber: number, state: any) => void;
   loadPageState?: (pageNumber: number) => any | null;
+  // Mobile integration props
+  isMobile?: boolean;
+  currentTool?: ToolType;
+  onToolChange?: (tool: ToolType) => void;
+  zoom?: number;
+  onZoomChange?: (zoom: number) => void;
+  onHistoryChange?: (canUndo: boolean, canRedo: boolean) => void;
+  zoomHandlersRef?: React.MutableRefObject<{
+    onZoomIn: () => void;
+    onZoomOut: () => void;
+    onFitScreen: () => void;
+  } | null>;
+  historyHandlersRef?: React.MutableRefObject<{
+    onUndo: () => void;
+    onRedo: () => void;
+  } | null>;
+  // Mobile erase tool integration
+  brushSize?: number;
+  onBrushSizeChange?: (size: number) => void;
+  onEraseStateChange?: (hasStrokes: boolean, isApplying: boolean) => void;
+  eraseHandlersRef?: React.MutableRefObject<{
+    onApplyErase: () => void;
+  } | null>;
+  // Mobile text tool integration
+  textHandlersRef?: React.MutableRefObject<{
+    getTextFormatting: () => TextFormatting;
+    setTextFormatting: (formatting: Partial<TextFormatting>) => void;
+    getSelectedTextId: () => string | null;
+    deleteSelectedText: () => void;
+    autoMatch: () => void;
+  } | null>;
+  onTextStateChange?: (formatting: TextFormatting, selectedId: string | null) => void;
 }
 
 const CanvasEditor = ({
   page,
   sessionId,
+  documentId: _documentId,
   onPageModified: _onPageModified,
   onExport,
   isExporting = false,
   hasDocument = false,
   onGetFlattenedImage,
+  onInpaintComplete,
   savePageState,
   loadPageState,
+  isMobile = false,
+  currentTool: externalCurrentTool,
+  onToolChange: externalOnToolChange,
+  zoom: externalZoom,
+  onZoomChange: externalOnZoomChange,
+  onHistoryChange,
+  zoomHandlersRef,
+  historyHandlersRef,
+  brushSize: externalBrushSize,
+  onBrushSizeChange: externalOnBrushSizeChange,
+  onEraseStateChange,
+  eraseHandlersRef,
+  textHandlersRef,
+  onTextStateChange,
 }: CanvasEditorProps) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const [stageSize, setStageSize] = useState({ width: 800, height: 600 });
   const [pageImage, setPageImage] = useState<HTMLImageElement | null>(null);
-  const [zoom, setZoom] = useState(1);
+  const [internalZoom, setInternalZoom] = useState(1);
   const [position, setPosition] = useState({ x: 0, y: 0 });
   const stageRef = useRef<any>(null);
   const [checkerboardPattern, setCheckerboardPattern] = useState<HTMLCanvasElement | null>(null);
+  const [showTextContextMenu, setShowTextContextMenu] = useState<{ x: number; y: number; textId: string } | null>(null);
 
-  // Editor state
-  const [currentTool, setCurrentTool] = useState<ToolType>('hand');
-  const [brushSize, setBrushSize] = useState(20);
+  // Editor state - use external state on mobile, internal state on desktop
+  const [internalCurrentTool, setInternalCurrentTool] = useState<ToolType>('hand');
+  
+  // Use external state when in mobile mode, internal state otherwise
+  const currentTool = isMobile && externalCurrentTool !== undefined ? externalCurrentTool : internalCurrentTool;
+  const setCurrentTool = (tool: ToolType) => {
+    if (isMobile && externalOnToolChange) {
+      externalOnToolChange(tool);
+    } else {
+      setInternalCurrentTool(tool);
+    }
+  };
+  
+  const zoom = isMobile && externalZoom !== undefined ? externalZoom : internalZoom;
+  const setZoom = (newZoom: number) => {
+    if (isMobile && externalOnZoomChange) {
+      externalOnZoomChange(newZoom);
+    } else {
+      setInternalZoom(newZoom);
+    }
+  };
+  const [internalBrushSize, setInternalBrushSize] = useState(20);
   const [strokes, setStrokes] = useState<Stroke[]>([]);
   const [isDrawing, setIsDrawing] = useState(false);
+  
+  // Use external brush size on mobile, internal otherwise
+  const brushSize = isMobile && externalBrushSize !== undefined ? externalBrushSize : internalBrushSize;
+  const setBrushSize = (size: number) => {
+    if (isMobile && externalOnBrushSizeChange) {
+      externalOnBrushSizeChange(size);
+    } else {
+      setInternalBrushSize(size);
+    }
+  };
   const [currentStroke, setCurrentStroke] = useState<number[]>([]);
   const [cursorPos, setCursorPos] = useState<{ x: number; y: number } | null>(null);
   const [isApplyingErase, setIsApplyingErase] = useState(false);
@@ -148,6 +230,7 @@ const CanvasEditor = ({
   const textRefs = useRef<Map<string, any>>(new Map());
   const textBeforeEditRef = useRef<string>('');
   const baseImageLayerRef = useRef<any>(null);
+  const mobileTextInputRef = useRef<HTMLInputElement>(null);
 
   // History management
   const {
@@ -330,7 +413,7 @@ const CanvasEditor = ({
     };
   }, [page.pageNumber, originalBaseImageUrl, textElements, strokes, inpaintingHistory, inpaintedPatches, patchImages, history, historyIndex, savePageState]);
 
-  // Handle container resize
+  // Handle container resize with debouncing (Requirement 6.4)
   useEffect(() => {
     const updateSize = () => {
       if (containerRef.current) {
@@ -339,9 +422,23 @@ const CanvasEditor = ({
       }
     };
 
+    // Debounce resize events to avoid excessive re-renders
+    let resizeTimeout: number | null = null;
+    const debouncedUpdateSize = () => {
+      if (resizeTimeout !== null) {
+        window.clearTimeout(resizeTimeout);
+      }
+      resizeTimeout = window.setTimeout(updateSize, 150);
+    };
+
     updateSize();
-    window.addEventListener('resize', updateSize);
-    return () => window.removeEventListener('resize', updateSize);
+    window.addEventListener('resize', debouncedUpdateSize);
+    return () => {
+      window.removeEventListener('resize', debouncedUpdateSize);
+      if (resizeTimeout !== null) {
+        window.clearTimeout(resizeTimeout);
+      }
+    };
   }, []);
 
   // Update transformer when text is selected
@@ -515,21 +612,101 @@ const CanvasEditor = ({
     }
   };
 
-  const handleFitToScreen = () => {
+  const handleFitToScreen = useCallback(() => {
     if (pageImage) {
       fitToScreen(pageImage.width, pageImage.height);
     }
-  };
+  }, [pageImage]);
 
-  const handleZoomIn = () => {
+  const handleZoomIn = useCallback(() => {
     const newZoom = Math.min(zoom + CANVAS_CONSTRAINTS.ZOOM_STEP, CANVAS_CONSTRAINTS.MAX_ZOOM);
     setZoom(newZoom);
-  };
+  }, [zoom]);
 
-  const handleZoomOut = () => {
+  const handleZoomOut = useCallback(() => {
     const newZoom = Math.max(zoom - CANVAS_CONSTRAINTS.ZOOM_STEP, CANVAS_CONSTRAINTS.MIN_ZOOM);
     setZoom(newZoom);
-  };
+  }, [zoom]);
+
+  // Touch gesture handlers (Requirements 6.1, 6.2, 6.5)
+  const handlePinchZoom = useCallback((scale: number, centerX: number, centerY: number) => {
+    const stage = stageRef.current;
+    if (!stage) return;
+
+    const oldZoom = zoom;
+    const newZoom = oldZoom * scale;
+
+    // Clamp zoom to constraints
+    const clampedZoom = Math.max(
+      CANVAS_CONSTRAINTS.MIN_ZOOM,
+      Math.min(CANVAS_CONSTRAINTS.MAX_ZOOM, newZoom)
+    );
+
+    if (clampedZoom === oldZoom) return;
+
+    // Calculate new position to zoom towards pinch center
+    const mousePointTo = {
+      x: (centerX - position.x) / oldZoom,
+      y: (centerY - position.y) / oldZoom,
+    };
+
+    const newPosition = {
+      x: centerX - mousePointTo.x * clampedZoom,
+      y: centerY - mousePointTo.y * clampedZoom,
+    };
+
+    setZoom(clampedZoom);
+    setPosition(newPosition);
+  }, [zoom, position]);
+
+  const handleTwoFingerPan = useCallback((deltaX: number, deltaY: number) => {
+    setPosition(prev => ({
+      x: prev.x + deltaX,
+      y: prev.y + deltaY,
+    }));
+  }, []);
+
+  const handleLongPress = useCallback((x: number, y: number, _target: EventTarget | null) => {
+    // Only handle long-press on text elements (Requirement 6.5)
+    if (currentTool !== 'text') return;
+
+    const stage = stageRef.current;
+    if (!stage) return;
+
+    // Convert screen coordinates to canvas coordinates
+    const transform = stage.getAbsoluteTransform().copy().invert();
+    const localPos = transform.point({ x, y });
+
+    // Find if we long-pressed on a text element
+    const textElement = textElements.find(t => {
+      const textNode = textRefs.current.get(t.id);
+      if (!textNode) return false;
+
+      const box = textNode.getClientRect();
+      return (
+        localPos.x >= box.x &&
+        localPos.x <= box.x + box.width &&
+        localPos.y >= box.y &&
+        localPos.y <= box.y + box.height
+      );
+    });
+
+    if (textElement) {
+      setShowTextContextMenu({ x, y, textId: textElement.id });
+      setSelectedTextId(textElement.id);
+    }
+  }, [currentTool, textElements]);
+
+  // Enable touch gestures on mobile
+  useTouchGestures(containerRef, {
+    onPinchZoom: isMobile ? handlePinchZoom : undefined,
+    onTwoFingerPan: isMobile ? handleTwoFingerPan : undefined,
+    onLongPress: isMobile ? handleLongPress : undefined,
+    minScale: CANVAS_CONSTRAINTS.MIN_ZOOM,
+    maxScale: CANVAS_CONSTRAINTS.MAX_ZOOM,
+    longPressDuration: 500,
+    enabled: isMobile,
+  });
 
   const isDraggable = currentTool === 'hand' || (zoom > 1 && currentTool !== 'erase' && currentTool !== 'text');
 
@@ -552,6 +729,29 @@ const CanvasEditor = ({
       const constrainedX = Math.max(0, Math.min(localPos.x, pageImage.width - 100));
       const constrainedY = Math.max(0, Math.min(localPos.y, pageImage.height - 50));
 
+      // V3.0: Sample ink color from the document at click position
+      // This makes text match the actual ink color on the page
+      const inkSample = localInkSampler.sampleInkAtPosition(
+        pageImage,
+        constrainedX,
+        constrainedY
+      );
+      
+      // Use sampled ink color if confidence is good, otherwise use default
+      // Lower threshold (0.1) to catch colored inks like blue/purple
+      const sampledColor = inkSample.confidence > 0.1 
+        ? inkSample.inkColor 
+        : textFormatting.color;
+      
+      console.log('[CanvasEditor] Ink sample result:', inkSample, 'using color:', sampledColor);
+      console.log('[CanvasEditor] textFormatting.color fallback:', textFormatting.color);
+      
+      // Debug: Show sampled color visually
+      console.log('%c Sampled Ink Color: ' + sampledColor, `background: ${sampledColor}; color: white; padding: 5px; font-size: 14px;`);
+      
+      // Use sampled grain intensity for rubber stamp effect
+      const grainIntensity = inkSample.grainIntensity;
+
       const newTextElement: TextElement = {
         id: `text-${Date.now()}-${Math.random()}`,
         text: '',
@@ -559,7 +759,7 @@ const CanvasEditor = ({
         y: constrainedY,
         fontSize: textFormatting.fontSize,
         fontFamily: textFormatting.fontFamily,
-        color: textFormatting.color,
+        color: sampledColor, // V3.0: Use dynamically sampled ink color
         rotation: 0,
         fontWeight: textFormatting.fontWeight || 'normal',
         fontStyle: textFormatting.fontStyle || 'normal',
@@ -567,6 +767,7 @@ const CanvasEditor = ({
         opacity: textFormatting.opacity,
         blurRadius: textFormatting.blurRadius,
         realisticMode: textFormatting.realisticMode,
+        grainIntensity: grainIntensity, // V3.0: Grain intensity for rubber stamp effect
       };
 
       const updatedElements = [...textElements, newTextElement];
@@ -582,6 +783,14 @@ const CanvasEditor = ({
           textElements: updatedElements,
         },
       });
+
+      // On mobile, focus the hidden input to trigger keyboard
+      if (isMobile && mobileTextInputRef.current) {
+        // Small delay to ensure state is updated
+        setTimeout(() => {
+          mobileTextInputRef.current?.focus();
+        }, 100);
+      }
 
       return;
     }
@@ -676,25 +885,35 @@ const CanvasEditor = ({
     }
   };
 
-  // Touch event handlers for mobile support
+  // Touch event handlers for mobile support (Requirement 6.3)
   const handleTouchStart = (e: any) => {
-    // Prevent default to avoid scrolling while drawing
-    if (currentTool === 'erase') {
-      e.evt.preventDefault();
+    // Prevent default on canvas touches to avoid scrolling/zooming conflicts
+    if (e.evt && e.evt.touches && e.evt.touches.length === 1) {
+      // Only prevent for single-touch (drawing/interaction)
+      // Multi-touch gestures are handled by useTouchGestures hook
+      if (currentTool === 'erase' || currentTool === 'text') {
+        e.evt.preventDefault();
+      }
     }
     handleMouseDown(e);
   };
 
   const handleTouchMove = (e: any) => {
-    if (currentTool === 'erase') {
-      e.evt.preventDefault();
+    // Prevent default on canvas touches
+    if (e.evt && e.evt.touches && e.evt.touches.length === 1) {
+      if (currentTool === 'erase' || currentTool === 'text') {
+        e.evt.preventDefault();
+      }
     }
     handleMouseMove();
   };
 
   const handleTouchEnd = (e: any) => {
-    if (currentTool === 'erase') {
-      e.evt.preventDefault();
+    // Prevent default on canvas touches
+    if (e.evt) {
+      if (currentTool === 'erase' || currentTool === 'text') {
+        e.evt.preventDefault();
+      }
     }
     handleMouseUp();
   };
@@ -715,6 +934,13 @@ const CanvasEditor = ({
       const textElement = textElements.find(t => t.id === textId);
       if (textElement) {
         textBeforeEditRef.current = textElement.text;
+        // On mobile, focus the hidden input to trigger keyboard
+        if (isMobile && mobileTextInputRef.current) {
+          mobileTextInputRef.current.value = textElement.text;
+          setTimeout(() => {
+            mobileTextInputRef.current?.focus();
+          }, 100);
+        }
       }
     }
   };
@@ -881,14 +1107,39 @@ const CanvasEditor = ({
     if (!pageImage) return;
 
     try {
-      // Analyze the document
-      const analysis = documentAnalyzer.analyzeDocument(pageImage);
+      // Use the SAME logic as text placement click:
+      // Sample at the selected text's position, or near where text typically appears
+      let sampleX: number;
+      let sampleY: number;
+      
+      // If there's a selected text element, sample near its position
+      const selectedText = selectedTextId ? textElements.find(t => t.id === selectedTextId) : null;
+      if (selectedText) {
+        sampleX = selectedText.x;
+        sampleY = selectedText.y;
+        console.log('[AutoMatch] Sampling near selected text at:', sampleX, sampleY);
+      } else {
+        // No text selected - sample from upper area where handwritten text usually is
+        sampleX = pageImage.width * 0.3;
+        sampleY = pageImage.height * 0.2;
+        console.log('[AutoMatch] No text selected, sampling from upper area:', sampleX, sampleY);
+      }
+
+      // Use the EXACT same sampling logic as text placement
+      const inkSample = localInkSampler.sampleInkAtPosition(pageImage, sampleX, sampleY);
+      
+      // Use sampled ink color if confidence is good (same threshold as text placement: 0.1)
+      const sampledColor = inkSample.confidence > 0.1 
+        ? inkSample.inkColor 
+        : textFormatting.color;
+      
+      console.log('[AutoMatch] Ink sample result:', inkSample, 'using color:', sampledColor);
 
       // Apply detected settings to text formatting
       const newFormatting: Partial<TextFormatting> = {
-        color: analysis.averageTextColor,
-        opacity: analysis.recommendedOpacity,
-        blurRadius: analysis.recommendedBlurRadius,
+        color: sampledColor,
+        opacity: 0.95,
+        blurRadius: 0.35,
         realisticMode: true,
       };
 
@@ -899,10 +1150,11 @@ const CanvasEditor = ({
         const updatedElements = textElements.map(t =>
           t.id === selectedTextId ? {
             ...t,
-            color: analysis.averageTextColor,
-            opacity: analysis.recommendedOpacity,
-            blurRadius: analysis.recommendedBlurRadius,
+            color: sampledColor,
+            opacity: 0.95,
+            blurRadius: 0.35,
             realisticMode: true,
+            grainIntensity: inkSample.grainIntensity,
           } : t
         );
         setTextElements(updatedElements);
@@ -919,7 +1171,7 @@ const CanvasEditor = ({
         });
       }
 
-      console.log('[AutoMatch] Applied settings:', analysis);
+      console.log('[AutoMatch] Applied ink color:', sampledColor);
     } catch (error) {
       console.error('[AutoMatch] Failed to analyze document:', error);
       setErrorMessage('Failed to analyze document. Using default settings.');
@@ -985,31 +1237,114 @@ const CanvasEditor = ({
   };
 
   // Undo/Redo handlers
-  const handleUndo = () => {
+  const handleUndo = useCallback(() => {
     const snapshot = undo();
     if (snapshot) {
-      // Apply snapshot to both strokes and textElements
+      // Apply snapshot to strokes, textElements, and patches (Requirement 2.4)
       setStrokes(snapshot.strokes);
       setTextElements(snapshot.textElements);
+      
+      // Restore patches if present in snapshot
+      if (snapshot.patches !== undefined) {
+        setInpaintedPatches(snapshot.patches);
+        
+        // Update patchImages map to only include patches that still exist
+        setPatchImages(prev => {
+          const newMap = new Map(prev);
+          const patchIds = new Set(snapshot.patches!.map((p: InpaintedPatch) => p.id));
+          
+          // Remove images for patches that no longer exist
+          for (const [id] of newMap) {
+            if (!patchIds.has(id)) {
+              newMap.delete(id);
+            }
+          }
+          
+          return newMap;
+        });
+      }
       
       // Clear any active selections to avoid confusion
       setSelectedTextId(null);
       setEditingTextId(null);
     }
-  };
+  }, [undo]);
 
-  const handleRedo = () => {
+  const handleRedo = useCallback(() => {
     const snapshot = redo();
     if (snapshot) {
-      // Apply snapshot to both strokes and textElements
+      // Apply snapshot to strokes, textElements, and patches (Requirement 2.4)
       setStrokes(snapshot.strokes);
       setTextElements(snapshot.textElements);
+      
+      // Restore patches if present in snapshot
+      if (snapshot.patches !== undefined) {
+        setInpaintedPatches(snapshot.patches);
+        
+        // Note: patchImages should already contain the images from when they were first loaded
+        // We don't need to reload them, just filter the map
+        setPatchImages(prev => {
+          const newMap = new Map(prev);
+          const patchIds = new Set(snapshot.patches!.map((p: InpaintedPatch) => p.id));
+          
+          // Remove images for patches that no longer exist
+          for (const [id] of newMap) {
+            if (!patchIds.has(id)) {
+              newMap.delete(id);
+            }
+          }
+          
+          return newMap;
+        });
+      }
       
       // Clear any active selections to avoid confusion
       setSelectedTextId(null);
       setEditingTextId(null);
     }
-  };
+  }, [redo]);
+
+  // Expose zoom handlers via ref for mobile components
+  useEffect(() => {
+    if (zoomHandlersRef) {
+      zoomHandlersRef.current = {
+        onZoomIn: handleZoomIn,
+        onZoomOut: handleZoomOut,
+        onFitScreen: handleFitToScreen,
+      };
+    }
+  }, [zoomHandlersRef, handleZoomIn, handleZoomOut, handleFitToScreen]);
+
+  // Expose history handlers via ref for mobile components
+  useEffect(() => {
+    if (historyHandlersRef) {
+      historyHandlersRef.current = {
+        onUndo: handleUndo,
+        onRedo: handleRedo,
+      };
+    }
+  }, [historyHandlersRef, handleUndo, handleRedo]);
+
+  // Notify parent of history state changes
+  useEffect(() => {
+    if (onHistoryChange) {
+      onHistoryChange(canUndo, canRedo);
+    }
+  }, [canUndo, canRedo, onHistoryChange]);
+
+  // Notify parent of erase state changes (for mobile toolbar)
+  useEffect(() => {
+    if (onEraseStateChange) {
+      onEraseStateChange(strokes.length > 0, isApplyingErase);
+    }
+  }, [strokes.length, isApplyingErase, onEraseStateChange]);
+
+  // Notify parent of text state changes (for mobile toolbar)
+  useEffect(() => {
+    if (onTextStateChange) {
+      onTextStateChange(textFormatting, selectedTextId);
+    }
+  }, [textFormatting, selectedTextId, onTextStateChange]);
 
   // Handle global keyboard shortcuts (when not editing text)
   useEffect(() => {
@@ -1051,6 +1386,41 @@ const CanvasEditor = ({
     return () => window.removeEventListener('keydown', handleKeyboardShortcuts);
   }, [editingTextId, selectedTextId]);
 
+  // Helper function to create composite image from base + patches
+  const createCompositeImage = async (
+    baseImg: HTMLImageElement,
+    patches: InpaintedPatch[],
+    patchImgs: Map<string, HTMLImageElement>
+  ): Promise<HTMLImageElement> => {
+    const canvas = document.createElement('canvas');
+    canvas.width = baseImg.width;
+    canvas.height = baseImg.height;
+    const ctx = canvas.getContext('2d');
+
+    if (!ctx) {
+      throw new Error('Failed to create canvas context for composite');
+    }
+
+    // Draw base image
+    ctx.drawImage(baseImg, 0, 0);
+
+    // Draw all patches in order
+    for (const patch of patches) {
+      const patchImg = patchImgs.get(patch.id);
+      if (patchImg) {
+        ctx.drawImage(patchImg, patch.x, patch.y, patch.width, patch.height);
+      }
+    }
+
+    // Convert canvas to image
+    return new Promise((resolve, reject) => {
+      const compositeImg = new window.Image();
+      compositeImg.onload = () => resolve(compositeImg);
+      compositeImg.onerror = () => reject(new Error('Failed to load composite image'));
+      compositeImg.src = canvas.toDataURL('image/png');
+    });
+  };
+
   // Apply erase handler
   const handleApplyErase = async () => {
     if (strokes.length === 0) {
@@ -1064,10 +1434,26 @@ const CanvasEditor = ({
     setIsApplyingErase(true);
 
     try {
-      // Generate mask image from strokes
+      // STEP 1: Create composite image from base + existing patches (Requirement 2.1, 2.2)
+      // This ensures the new inpainting operation builds upon previous edits
+      let sourceImage: HTMLImageElement;
+      
+      if (inpaintedPatches.length > 0) {
+        console.log('[CanvasEditor] Creating composite from base + patches for cumulative inpainting');
+        sourceImage = await compositeImageService.createCompositeImage(
+          pageImage,
+          inpaintedPatches,
+          patchImages
+        );
+      } else {
+        // No previous patches - use original base image
+        sourceImage = pageImage;
+      }
+
+      // STEP 2: Generate mask image from strokes
       const maskCanvas = document.createElement('canvas');
-      maskCanvas.width = pageImage.width;
-      maskCanvas.height = pageImage.height;
+      maskCanvas.width = sourceImage.width;
+      maskCanvas.height = sourceImage.height;
       const ctx = maskCanvas.getContext('2d');
 
       if (!ctx) {
@@ -1104,6 +1490,20 @@ const CanvasEditor = ({
       // Convert mask to base64
       const maskDataUrl = maskCanvas.toDataURL('image/png');
       const maskBase64 = maskDataUrl.split(',')[1];
+      
+      // STEP 3: Convert composite source image to base64 for API
+      const sourceCanvas = document.createElement('canvas');
+      sourceCanvas.width = sourceImage.width;
+      sourceCanvas.height = sourceImage.height;
+      const sourceCtx = sourceCanvas.getContext('2d');
+      
+      if (!sourceCtx) {
+        throw new Error('Failed to create source canvas context');
+      }
+      
+      sourceCtx.drawImage(sourceImage, 0, 0);
+      const sourceDataUrl = sourceCanvas.toDataURL('image/png');
+      const sourceBase64 = sourceDataUrl.split(',')[1];
 
       // Extract document_id from the original page URL (not baseImageUrl which may be inpainted)
       // URL format: /api/pages/{document_id}/{page_number} or /api/pages/{document_id}/{page_number}/inpainted
@@ -1115,12 +1515,13 @@ const CanvasEditor = ({
         throw new Error('Session ID is required for inpainting');
       }
 
-      // Call patch-based inpainting API
+      // STEP 4: Call patch-based inpainting API with composite source image (Requirement 2.2)
       const response = await api.post('/inpaint', {
         session_id: sessionId,
         document_id: documentId,
         page_number: page.pageNumber,
         mask_data: maskBase64,
+        source_image: sourceBase64, // Send composite image as source
       });
 
       // Response now contains patch data: { patch_url, patch_x, patch_y, patch_width, patch_height, processing_time }
@@ -1182,6 +1583,17 @@ const CanvasEditor = ({
 
           console.log(`✓ Inpainting completed in ${processing_time.toFixed(2)}s`);
           
+          // Create composite image and update cache (Requirement 1.4)
+          if (onInpaintComplete && documentId) {
+            createCompositeImage(pageImage, updatedPatches, patchImages)
+              .then(compositeImg => {
+                onInpaintComplete(page.pageNumber, compositeImg);
+              })
+              .catch(err => {
+                console.error('Failed to create composite for cache:', err);
+              });
+          }
+          
           resolve();
         };
         
@@ -1216,6 +1628,29 @@ const CanvasEditor = ({
     }
   };
 
+  // Expose erase handlers via ref for mobile components
+  // Expose erase handlers via ref - must update when strokes change to avoid stale closure
+  useEffect(() => {
+    if (eraseHandlersRef) {
+      eraseHandlersRef.current = {
+        onApplyErase: handleApplyErase,
+      };
+    }
+  }, [eraseHandlersRef, strokes, isApplyingErase]);
+
+  // Expose text handlers via ref - must update when dependencies change to avoid stale closures
+  useEffect(() => {
+    if (textHandlersRef) {
+      textHandlersRef.current = {
+        getTextFormatting: () => textFormatting,
+        setTextFormatting: handleTextFormattingChange,
+        getSelectedTextId: () => selectedTextId,
+        deleteSelectedText: handleDeleteText,
+        autoMatch: handleAutoMatch,
+      };
+    }
+  }, [textHandlersRef, textFormatting, selectedTextId, handleTextFormattingChange, handleDeleteText, handleAutoMatch]);
+
   // Flatten all layers into a single image and return base64
   const getFlattenedImage = useCallback(async (): Promise<string> => {
     const stage = stageRef.current;
@@ -1236,8 +1671,10 @@ const CanvasEditor = ({
     // Layer 1: Draw the original base image first
     ctx.drawImage(pageImage, 0, 0);
 
-    // Layer 2: Draw all inpainted patches at their x,y positions
-    for (const patch of inpaintedPatches) {
+    // Layer 2: Draw all inpainted patches in chronological order (Requirement 2.5)
+    // Sort by timestamp to ensure oldest patches are drawn first, newest on top
+    const sortedPatches = [...inpaintedPatches].sort((a, b) => a.timestamp - b.timestamp);
+    for (const patch of sortedPatches) {
       const patchImg = patchImages.get(patch.id);
       if (patchImg) {
         ctx.drawImage(patchImg, patch.x, patch.y, patch.width, patch.height);
@@ -1371,21 +1808,24 @@ const CanvasEditor = ({
 
           {/* Layer 2: Inpainted Patches Layer (NEW - Layered on top of original) */}
           <Layer name="patches" listening={false}>
-            {inpaintedPatches.map((patch) => {
-              const patchImg = patchImages.get(patch.id);
-              if (!patchImg) return null;
-              
-              return (
-                <KonvaImage
-                  key={patch.id}
-                  image={patchImg}
-                  x={patch.x}
-                  y={patch.y}
-                  width={patch.width}
-                  height={patch.height}
-                />
-              );
-            })}
+            {/* Render patches in chronological order (oldest first, newest on top) - Requirement 2.3 */}
+            {[...inpaintedPatches]
+              .sort((a, b) => a.timestamp - b.timestamp)
+              .map((patch) => {
+                const patchImg = patchImages.get(patch.id);
+                if (!patchImg) return null;
+                
+                return (
+                  <KonvaImage
+                    key={patch.id}
+                    image={patchImg}
+                    x={patch.x}
+                    y={patch.y}
+                    width={patch.width}
+                    height={patch.height}
+                  />
+                );
+              })}
           </Layer>
 
           {/* Layer 3: Erase Mask Layer */}
@@ -1611,33 +2051,206 @@ const CanvasEditor = ({
         />
       )}
 
-      {/* Toolbar */}
-      <Toolbar
-        currentTool={currentTool}
-        brushSize={brushSize}
-        textFormatting={textFormatting}
-        zoom={zoom}
-        canUndo={canUndo}
-        canRedo={canRedo}
-        onToolChange={setCurrentTool}
-        onBrushSizeChange={setBrushSize}
-        onTextFormattingChange={handleTextFormattingChange}
-        onZoomIn={handleZoomIn}
-        onZoomOut={handleZoomOut}
-        onFitToScreen={handleFitToScreen}
-        onUndo={handleUndo}
-        onRedo={handleRedo}
-        onApplyErase={handleApplyErase}
-        isApplyingErase={isApplyingErase}
-        onExport={onExport}
-        isExporting={isExporting}
-        hasDocument={hasDocument}
-        selectedTextId={selectedTextId}
-        onDeleteText={handleDeleteText}
-        selectedTextFormatting={selectedTextId ? textElements.find(t => t.id === selectedTextId) : undefined}
-        onAutoMatch={handleAutoMatch}
-        isScanned={page.isScanned || false}
-      />
+      {/* Toolbar - Hidden on mobile (Requirement 3.10) */}
+      {!isMobile && (
+        <Toolbar
+          currentTool={currentTool}
+          brushSize={brushSize}
+          textFormatting={textFormatting}
+          zoom={zoom}
+          canUndo={canUndo}
+          canRedo={canRedo}
+          onToolChange={setCurrentTool}
+          onBrushSizeChange={setBrushSize}
+          onTextFormattingChange={handleTextFormattingChange}
+          onZoomIn={handleZoomIn}
+          onZoomOut={handleZoomOut}
+          onFitToScreen={handleFitToScreen}
+          onUndo={handleUndo}
+          onRedo={handleRedo}
+          onApplyErase={handleApplyErase}
+          isApplyingErase={isApplyingErase}
+          onExport={onExport}
+          isExporting={isExporting}
+          hasDocument={hasDocument}
+          selectedTextId={selectedTextId}
+          onDeleteText={handleDeleteText}
+          selectedTextFormatting={selectedTextId ? textElements.find(t => t.id === selectedTextId) : undefined}
+          onAutoMatch={handleAutoMatch}
+          isScanned={page.isScanned || false}
+        />
+      )}
+
+      {/* Text Context Menu for Long-Press (Requirement 6.5) */}
+      {showTextContextMenu && isMobile && (
+        <div
+          className="text-context-menu"
+          style={{
+            position: 'fixed',
+            left: `${showTextContextMenu.x}px`,
+            top: `${showTextContextMenu.y}px`,
+            transform: 'translate(-50%, -100%)',
+            backgroundColor: '#ffffff',
+            border: '1px solid #e2e8f0',
+            borderRadius: '8px',
+            boxShadow: '0 4px 12px rgba(0, 0, 0, 0.15)',
+            padding: '8px',
+            zIndex: 1000,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '4px',
+            minWidth: '120px',
+          }}
+        >
+          <button
+            onClick={() => {
+              handleTextDoubleClick(showTextContextMenu.textId);
+              setShowTextContextMenu(null);
+            }}
+            style={{
+              padding: '8px 12px',
+              border: 'none',
+              background: 'transparent',
+              cursor: 'pointer',
+              textAlign: 'left',
+              fontSize: '14px',
+              borderRadius: '4px',
+            }}
+            onMouseEnter={(e) => e.currentTarget.style.backgroundColor = '#f7fafc'}
+            onMouseLeave={(e) => e.currentTarget.style.backgroundColor = 'transparent'}
+          >
+            ✏️ Edit
+          </button>
+          <button
+            onClick={() => {
+              handleDeleteText();
+              setShowTextContextMenu(null);
+            }}
+            style={{
+              padding: '8px 12px',
+              border: 'none',
+              background: 'transparent',
+              cursor: 'pointer',
+              textAlign: 'left',
+              fontSize: '14px',
+              color: '#e53e3e',
+              borderRadius: '4px',
+            }}
+            onMouseEnter={(e) => e.currentTarget.style.backgroundColor = '#fff5f5'}
+            onMouseLeave={(e) => e.currentTarget.style.backgroundColor = 'transparent'}
+          >
+            🗑️ Delete
+          </button>
+          <button
+            onClick={() => setShowTextContextMenu(null)}
+            style={{
+              padding: '8px 12px',
+              border: 'none',
+              background: 'transparent',
+              cursor: 'pointer',
+              textAlign: 'left',
+              fontSize: '14px',
+              borderRadius: '4px',
+            }}
+            onMouseEnter={(e) => e.currentTarget.style.backgroundColor = '#f7fafc'}
+            onMouseLeave={(e) => e.currentTarget.style.backgroundColor = 'transparent'}
+          >
+            ✖️ Cancel
+          </button>
+        </div>
+      )}
+
+      {/* Backdrop to close context menu */}
+      {showTextContextMenu && isMobile && (
+        <div
+          onClick={() => setShowTextContextMenu(null)}
+          style={{
+            position: 'fixed',
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            zIndex: 999,
+          }}
+        />
+      )}
+
+      {/* Hidden input for mobile keyboard support */}
+      {isMobile && (
+        <input
+          ref={mobileTextInputRef}
+          type="text"
+          className="mobile-text-input"
+          style={{
+            position: 'absolute',
+            left: '-9999px',
+            top: '-9999px',
+            opacity: 0,
+            width: '1px',
+            height: '1px',
+            fontSize: '16px', // Prevents iOS zoom on focus
+          }}
+          autoComplete="off"
+          autoCorrect="off"
+          autoCapitalize="off"
+          spellCheck={false}
+          onInput={(e) => {
+            if (!editingTextId) return;
+            const input = e.target as HTMLInputElement;
+            const newText = input.value;
+            handleTextChange(editingTextId, newText);
+          }}
+          onKeyDown={(e) => {
+            if (!editingTextId) return;
+            
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              const textElement = textElements.find(t => t.id === editingTextId);
+              if (textElement) {
+                const newText = textElement.text + '\n';
+                handleTextChange(editingTextId, newText);
+                if (mobileTextInputRef.current) {
+                  mobileTextInputRef.current.value = newText;
+                }
+              }
+            } else if (e.key === 'Escape') {
+              // Finalize text editing
+              const textElement = textElements.find(t => t.id === editingTextId);
+              if (textElement && textBeforeEditRef.current !== textElement.text) {
+                addHistoryEntry('text', {
+                  textId: editingTextId,
+                  oldText: textBeforeEditRef.current,
+                  newText: textElement.text,
+                  snapshot: {
+                    strokes: strokes,
+                    textElements: textElements,
+                  },
+                });
+              }
+              setEditingTextId(null);
+              setSelectedTextId(null);
+              mobileTextInputRef.current?.blur();
+            }
+          }}
+          onBlur={() => {
+            // When input loses focus, finalize the text
+            if (editingTextId) {
+              const textElement = textElements.find(t => t.id === editingTextId);
+              if (textElement && textBeforeEditRef.current !== textElement.text) {
+                addHistoryEntry('text', {
+                  textId: editingTextId,
+                  oldText: textBeforeEditRef.current,
+                  newText: textElement.text,
+                  snapshot: {
+                    strokes: strokes,
+                    textElements: textElements,
+                  },
+                });
+              }
+            }
+          }}
+        />
+      )}
     </div>
   );
 };

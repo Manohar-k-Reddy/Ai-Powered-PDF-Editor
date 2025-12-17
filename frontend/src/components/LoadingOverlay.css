@@ -1,0 +1,165 @@
+.loading-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.85);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 9999;
+  animation: overlayFadeIn 0.3s ease-out;
+}
+
+@keyframes overlayFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.loading-overlay-content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 32px;
+  padding: 48px;
+}
+
+/* Spinner Container */
+.loading-spinner-container {
+  position: relative;
+  width: 120px;
+  height: 120px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.loading-spinner-ring {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  border: 3px solid transparent;
+  border-top-color: #A67C5B;
+  animation: spinnerRotate 1.5s linear infinite;
+}
+
+.loading-spinner-ring.delay-1 {
+  width: 85%;
+  height: 85%;
+  border-top-color: #8B5C42;
+  animation-duration: 2s;
+  animation-direction: reverse;
+}
+
+.loading-spinner-ring.delay-2 {
+  width: 70%;
+  height: 70%;
+  border-top-color: #6D5043;
+  animation-duration: 2.5s;
+}
+
+@keyframes spinnerRotate {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.loading-spinner-icon {
+  color: #A67C5B;
+  animation: iconPulse 2s ease-in-out infinite;
+}
+
+@keyframes iconPulse {
+  0%, 100% {
+    opacity: 0.7;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.1);
+  }
+}
+
+/* Loading Message */
+.loading-message {
+  font-size: 24px;
+  font-weight: 600;
+  color: #FEF3C7;
+  text-align: center;
+  margin: 0;
+  min-height: 36px;
+  transition: opacity 0.3s ease, transform 0.3s ease;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+}
+
+.loading-message.fading {
+  opacity: 0;
+  transform: translateY(-10px);
+}
+
+/* Progress Dots */
+.loading-progress-dots {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.progress-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: rgba(166, 124, 91, 0.3);
+  transition: all 0.3s ease;
+}
+
+.progress-dot.active {
+  background: #A67C5B;
+  transform: scale(1.3);
+  box-shadow: 0 0 12px rgba(166, 124, 91, 0.6);
+}
+
+.progress-dot.completed {
+  background: #8B5C42;
+}
+
+/* Mobile Responsive */
+@media (max-width: 768px) {
+  .loading-overlay-content {
+    padding: 32px 24px;
+    gap: 24px;
+  }
+
+  .loading-spinner-container {
+    width: 100px;
+    height: 100px;
+  }
+
+  .loading-spinner-icon svg {
+    width: 28px;
+    height: 28px;
+  }
+
+  .loading-message {
+    font-size: 20px;
+    padding: 0 16px;
+  }
+
+  .progress-dot {
+    width: 8px;
+    height: 8px;
+  }
+
+  .loading-progress-dots {
+    gap: 10px;
+  }
+}

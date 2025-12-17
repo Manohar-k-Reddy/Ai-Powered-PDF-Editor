@@ -49,4 +49,5 @@ export interface TextElement {
   opacity?: number;
   blurRadius?: number;
   realisticMode?: boolean;
+  grainIntensity?: number; // V3.0: Controls the "rubber stamp" grain effect (0-1)
 }

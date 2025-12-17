@@ -1,5 +1,6 @@
 import os
 import logging
+from pathlib import Path
 from typing import List, Optional
 from azure.storage.blob import BlobServiceClient, BlobClient, ContainerClient
 from azure.core.exceptions import ResourceNotFoundError, AzureError
@@ -7,11 +8,20 @@ from azure.core.exceptions import ResourceNotFoundError, AzureError
 logger = logging.getLogger(__name__)
 
 
+def is_development_mode() -> bool:
+    """Check if running in development mode (no Azure required)."""
+    env = os.getenv('ENVIRONMENT', 'development').lower()
+    return env == 'development'
+
+
 class BlobStorageService:
     """
     Service for managing file storage in Azure Blob Storage.
     
-    Stores session files in the 'sessions' container with the path format:
+    In development mode, uses local file system instead of Azure.
+    In production/staging, uses Azure Blob Storage.
+    
+    Stores session files with the path format:
     sessions/{session_id}/{filename}
     """
     
@@ -22,15 +32,27 @@ class BlobStorageService:
         Args:
             test_mode: If True, skip Azure connection (for testing)
         
-        Raises:
-            ValueError: If AZURE_STORAGE_CONNECTION_STRING is not set (unless test_mode=True)
+        In development mode (ENVIRONMENT=development), uses local file storage.
+        In production mode, requires AZURE_STORAGE_CONNECTION_STRING.
         """
         self.test_mode = test_mode
+        self.dev_mode = is_development_mode() and not test_mode
         connection_string = os.getenv('AZURE_STORAGE_CONNECTION_STRING')
+        
+        # Development mode - use local file storage
+        if self.dev_mode:
+            self.blob_service_client = None
+            self.container_name = 'sessions'
+            # Use backend/tmp/sessions for local storage
+            self._local_storage_path = Path(__file__).parent.parent.parent / 'tmp' / 'sessions'
+            self._local_storage_path.mkdir(parents=True, exist_ok=True)
+            logger.info(f"BlobStorageService initialized in DEVELOPMENT MODE (local storage: {self._local_storage_path})")
+            return
         
         if not connection_string and not test_mode:
             raise ValueError(
-                "AZURE_STORAGE_CONNECTION_STRING environment variable is not set"
+                "AZURE_STORAGE_CONNECTION_STRING environment variable is not set. "
+                "Set ENVIRONMENT=development to use local file storage instead."
             )
         
         if test_mode:
@@ -89,7 +111,7 @@ class BlobStorageService:
         data: bytes
     ) -> str:
         """
-        Upload a file to blob storage.
+        Upload a file to blob storage (or local storage in dev mode).
         
         Args:
             session_id: Session UUID
@@ -108,6 +130,14 @@ class BlobStorageService:
             # Store in memory for tests
             self._test_storage[blob_path] = data
             logger.debug(f"[TEST MODE] Uploaded file: {blob_path} ({len(data)} bytes)")
+            return blob_path
+        
+        if self.dev_mode:
+            # Store in local file system for development
+            file_path = self._local_storage_path / session_id / filename
+            file_path.parent.mkdir(parents=True, exist_ok=True)
+            file_path.write_bytes(data)
+            logger.debug(f"[DEV MODE] Uploaded file: {file_path} ({len(data)} bytes)")
             return blob_path
         
         try:
@@ -139,7 +169,7 @@ class BlobStorageService:
         filename: str
     ) -> bytes:
         """
-        Download a file from blob storage.
+        Download a file from blob storage (or local storage in dev mode).
         
         Args:
             session_id: Session UUID
@@ -160,6 +190,15 @@ class BlobStorageService:
                 raise ResourceNotFoundError(f"[TEST MODE] Blob not found: {blob_path}")
             data = self._test_storage[blob_path]
             logger.debug(f"[TEST MODE] Downloaded file: {blob_path} ({len(data)} bytes)")
+            return data
+        
+        if self.dev_mode:
+            # Retrieve from local file system for development
+            file_path = self._local_storage_path / session_id / filename
+            if not file_path.exists():
+                raise ResourceNotFoundError(f"[DEV MODE] File not found: {file_path}")
+            data = file_path.read_bytes()
+            logger.debug(f"[DEV MODE] Downloaded file: {file_path} ({len(data)} bytes)")
             return data
         
         try:
@@ -191,7 +230,7 @@ class BlobStorageService:
     
     def delete_session(self, session_id: str) -> int:
         """
-        Delete all blobs for a session.
+        Delete all blobs for a session (or local files in dev mode).
         
         Args:
             session_id: Session UUID
@@ -212,6 +251,17 @@ class BlobStorageService:
                 del self._test_storage[key]
                 deleted_count += 1
             logger.debug(f"[TEST MODE] Deleted session {session_id}: {deleted_count} blobs")
+            return deleted_count
+        
+        if self.dev_mode:
+            # Delete from local file system for development
+            import shutil
+            session_path = self._local_storage_path / session_id
+            if session_path.exists():
+                # Count files before deletion
+                deleted_count = sum(1 for _ in session_path.rglob('*') if _.is_file())
+                shutil.rmtree(session_path)
+            logger.debug(f"[DEV MODE] Deleted session {session_id}: {deleted_count} files")
             return deleted_count
         
         try:
@@ -251,7 +301,7 @@ class BlobStorageService:
     
     def list_session_files(self, session_id: str) -> List[str]:
         """
-        List all files in a session.
+        List all files in a session (or local files in dev mode).
         
         Args:
             session_id: Session UUID
@@ -273,6 +323,18 @@ class BlobStorageService:
                     if filename:
                         filenames.append(filename)
             logger.debug(f"[TEST MODE] Listed {len(filenames)} files for session {session_id}")
+            return filenames
+        
+        if self.dev_mode:
+            # List from local file system for development
+            session_path = self._local_storage_path / session_id
+            if session_path.exists():
+                for file_path in session_path.rglob('*'):
+                    if file_path.is_file():
+                        # Get relative path from session directory
+                        rel_path = file_path.relative_to(session_path)
+                        filenames.append(str(rel_path).replace('\\', '/'))
+            logger.debug(f"[DEV MODE] Listed {len(filenames)} files for session {session_id}")
             return filenames
         
         try:

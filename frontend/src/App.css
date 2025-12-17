@@ -1,3 +1,4 @@
+/* Mobile-first approach - Reference Design */
 .App {
   width: 100vw;
   height: 100vh;
@@ -5,15 +6,36 @@
   padding: 0;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
-  background-color: var(--bg-canvas);
-  /* Prevent pull-to-refresh on mobile */
-  overscroll-behavior-y: contain;
+  overflow: auto;
+  background-color: #EBE5D5; /* bg-theme-main from reference */
+  /* Allow scrolling on mobile */
+  -webkit-overflow-scrolling: touch;
 }
 
-/* Hide header - using sidebar branding instead */
+/* Hide header on desktop - using sidebar branding instead */
 .App-header {
   display: none;
+}
+
+/* Mobile branding - transparent glass header */
+.mobile-branding {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 16px;
+  background: rgba(255, 255, 255, 0.6);
+  backdrop-filter: blur(16px) saturate(180%);
+  -webkit-backdrop-filter: blur(16px) saturate(180%);
+  border-bottom: 1px solid rgba(109, 80, 67, 0.15);
+  z-index: 100;
+}
+
+.mobile-brand-name {
+  font-family: 'Caveat', 'Dancing Script', cursive;
+  font-size: 26px;
+  font-weight: 700;
+  color: #6D5043;
+  letter-spacing: 0.5px;
 }
 
 .App-main {
@@ -21,41 +43,27 @@
   display: flex;
   padding: 0;
   min-height: 0;
-  overflow: hidden;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
+/* Mobile-first: Stack vertically */
 .editor-container {
   display: flex;
   flex-direction: column;
   width: 100%;
   height: 100%;
-  background-color: var(--bg-canvas);
+  background-color: #EBE5D5; /* bg-theme-main */
   overflow: hidden;
   position: relative;
 }
 
-/* Mobile-first: Stack vertically on small screens */
-/* Top horizontal page thumbnails for mobile */
+/* ThumbnailStrip is shown on mobile, PageThumbnails on desktop */
 .page-thumbnails {
-  width: 100%;
-  height: 100px;
-  flex-shrink: 0;
-  background-color: var(--bg-sidebar);
-  border-bottom: 2px solid var(--border-color);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
-  z-index: 20;
   order: 1;
-  overflow-x: auto;
-  overflow-y: hidden;
-  /* Smooth scrolling on mobile */
-  -webkit-overflow-scrolling: touch;
-  scroll-behavior: smooth;
-  display: flex;
-  align-items: center;
-  padding: 0.5rem;
 }
 
-/* Center canvas area - flexible */
+/* Main content area - canvas with floating controls */
 .editor-content {
   flex: 1;
   display: flex;
@@ -63,7 +71,7 @@
   overflow: hidden;
   min-width: 0;
   min-height: 0;
-  background-color: var(--bg-canvas);
+  background-color: #EBE5D5; /* bg-theme-main */
   order: 2;
   position: relative;
 }
@@ -83,10 +91,15 @@
   transition: transform 0.3s ease-in-out;
 }
 
-/* Tablet breakpoint (768px and up) */
-@media (min-width: 768px) {
+/* Desktop breakpoint (1367px and up) - tablets including iPad Pro use mobile layout */
+@media (min-width: 1367px) {
+  .App {
+    background-color: var(--bg-canvas, #FAF8F5);
+  }
+
   .editor-container {
     flex-direction: row;
+    background-color: var(--bg-canvas, #FAF8F5);
   }
 
   .page-thumbnails {
@@ -97,10 +110,14 @@
     overflow-x: hidden;
     overflow-y: auto;
     order: 1;
+    background-color: var(--bg-sidebar);
   }
 
   .editor-content {
     order: 2;
+    padding: 0;
+    flex: 1;
+    background-color: var(--bg-canvas, #FAF8F5);
   }
 
   .toolbar {
@@ -110,11 +127,29 @@
     border-left: 2px solid var(--border-color);
     border-top: none;
     order: 3;
+    display: flex;
+    flex-direction: column;
+  }
+  
+  /* Hide mobile components on desktop */
+  .editor-content > .zoom-bar,
+  .editor-content > .bottom-toolbar {
+    display: none !important;
+  }
+  
+  /* Hide mobile branding on desktop */
+  .mobile-branding {
+    display: none !important;
+  }
+  
+  /* Show desktop toolbar */
+  .toolbar {
+    display: flex !important;
   }
 }
 
-/* Desktop breakpoint (1024px and up) */
-@media (min-width: 1024px) {
+/* Large desktop breakpoint (1280px and up) */
+@media (min-width: 1280px) {
   .page-thumbnails {
     width: 256px;
   }
@@ -124,18 +159,17 @@
   }
 }
 
+/* Canvas area - scrollable document view */
 .editor-canvas-area {
   flex: 1;
   display: flex;
   align-items: center;
   justify-content: center;
-  background-color: var(--bg-canvas);
-  background-image: url('data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjAwIiBoZWlnaHQ9IjIwMCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48ZGVmcz48cGF0dGVybiBpZD0iZ3JpZCIgd2lkdGg9IjQwIiBoZWlnaHQ9IjQwIiBwYXR0ZXJuVW5pdHM9InVzZXJTcGFjZU9uVXNlIj48cGF0aCBkPSJNIDQwIDAgTCAwIDAgMCA0MCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJyZ2JhKDAsIDAsIDAsIDAuMDIpIiBzdHJva2Utd2lkdGg9IjEiLz48L3BhdHRlcm4+PC9kZWZzPjxyZWN0IHdpZHRoPSIxMDAlIiBoZWlnaHQ9IjEwMCUiIGZpbGw9InVybCgjZ3JpZCkiLz48L3N2Zz4=');
-  background-blend-mode: multiply;
+  background-color: var(--bg-canvas, #FAF8F5);
   overflow: auto;
   position: relative;
-  /* Enable smooth scrolling on mobile */
   -webkit-overflow-scrolling: touch;
+  min-height: 0;
 }
 
 .page-loading {
@@ -176,7 +210,7 @@
   max-height: 100%;
 }
 
-@media (min-width: 768px) {
+@media (min-width: 1367px) {
   .page-display {
     padding: 2rem;
   }
@@ -210,7 +244,7 @@
   margin: 1rem;
 }
 
-@media (min-width: 768px) {
+@media (min-width: 1367px) {
   .editor-placeholder {
     padding: 3rem;
   }
@@ -241,7 +275,7 @@ html {
   font-size: 16px;
 }
 
-@media (max-width: 767px) {
+@media (max-width: 1366px) {
   html {
     font-size: 14px;
   }
@@ -252,8 +286,6 @@ html {
     font-size: 18px;
   }
 }
-
-
 
 /* Loading skeleton styles */
 .loading-skeleton {
@@ -299,7 +331,7 @@ body {
 }
 
 /* Prevent zoom on input focus on iOS */
-@media (max-width: 767px) {
+@media (max-width: 1366px) {
   input[type="text"],
   input[type="number"],
   input[type="email"],
@@ -319,7 +351,7 @@ body {
     padding-right: max(0px, env(safe-area-inset-right));
   }
 
-  @media (max-width: 767px) {
+  @media (max-width: 1366px) {
     .page-thumbnails {
       padding-left: max(0.5rem, env(safe-area-inset-left));
       padding-right: max(0.5rem, env(safe-area-inset-right));
@@ -331,8 +363,8 @@ body {
   }
 }
 
-/* Landscape mode adjustments for mobile */
-@media (max-width: 767px) and (orientation: landscape) {
+/* Landscape mode adjustments for mobile/tablet */
+@media (max-width: 1366px) and (orientation: landscape) {
   .page-thumbnails {
     height: 80px;
   }
@@ -352,11 +384,16 @@ body {
   }
 }
 
-/* Ensure canvas editor takes full available space on mobile */
-@media (max-width: 767px) {
+/* Mobile/Tablet layout with FIXED floating controls (up to 1023px) */
+@media (max-width: 1366px) {
+  .App {
+    background-color: #EBE5D5;
+  }
+
   .editor-container {
     height: 100%;
     overflow: hidden;
+    background-color: #EBE5D5;
   }
 
   .editor-canvas-area {
@@ -364,14 +401,50 @@ body {
     width: 100%;
     flex: 1;
     min-height: 0;
+    border-radius: 0;
+    background-color: #EBE5D5;
+    overflow: auto;
+    /* No padding - toolbars float over content */
   }
 
-  /* Adjust for fixed toolbar on mobile */
+  /* Floating controls container */
   .editor-content {
-    padding-bottom: 0;
+    position: relative;
     flex: 1;
     min-height: 0;
-    overflow: hidden;
+    overflow: visible;
+  }
+  
+  /* ZoomBar - Fixed floating above bottom toolbar */
+  .editor-content > .zoom-bar {
+    position: fixed;
+    bottom: 100px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 9999;
+    pointer-events: auto;
+  }
+  
+  /* BottomToolbar - Fixed at bottom */
+  .editor-content > .bottom-toolbar {
+    position: fixed;
+    bottom: 20px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 9998;
+    pointer-events: auto;
+    touch-action: pan-x;
+  }
+  
+  /* Ensure mobile components are visible */
+  .editor-content > .zoom-bar,
+  .editor-content > .bottom-toolbar {
+    display: flex !important;
+  }
+  
+  /* Hide desktop toolbar on mobile/tablet */
+  .toolbar {
+    display: none !important;
   }
 }
 

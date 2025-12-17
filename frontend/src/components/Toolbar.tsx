@@ -66,6 +66,15 @@ const Toolbar = ({
   const [isToolbarOpen, setIsToolbarOpen] = useState(false);
   
   const colorSwatches = ['#FF0000', '#0000FF', '#4FD1C5', '#6C757D', '#000000'];
+  
+  // Preset realistic ink colors
+  const presetInkColors = [
+    { hex: '#3017FE', name: 'Blue' },
+    { hex: '#2A2A2A', name: 'Black' },
+    { hex: '#00008B', name: 'Legal Blue' },
+    { hex: '#CC0000', name: 'Red' },
+    { hex: '#36454F', name: 'Gray' },
+  ];
 
   // Add color to recent colors when it changes
   useEffect(() => {
@@ -228,46 +237,6 @@ const Toolbar = ({
               </button>
             </div>
 
-            {/* Text Alignment Buttons */}
-            <div className="formatting-buttons">
-              <button
-                className={`format-btn ${currentFormatting.align === 'left' || !currentFormatting.align ? 'active' : ''}`}
-                onClick={() => onTextFormattingChange({ align: 'left' })}
-                title="Align Left"
-              >
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <line x1="17" y1="10" x2="3" y2="10" />
-                  <line x1="21" y1="6" x2="3" y2="6" />
-                  <line x1="21" y1="14" x2="3" y2="14" />
-                  <line x1="17" y1="18" x2="3" y2="18" />
-                </svg>
-              </button>
-              <button
-                className={`format-btn ${currentFormatting.align === 'center' ? 'active' : ''}`}
-                onClick={() => onTextFormattingChange({ align: 'center' })}
-                title="Align Center"
-              >
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <line x1="18" y1="10" x2="6" y2="10" />
-                  <line x1="21" y1="6" x2="3" y2="6" />
-                  <line x1="21" y1="14" x2="3" y2="14" />
-                  <line x1="18" y1="18" x2="6" y2="18" />
-                </svg>
-              </button>
-              <button
-                className={`format-btn ${currentFormatting.align === 'right' ? 'active' : ''}`}
-                onClick={() => onTextFormattingChange({ align: 'right' })}
-                title="Align Right"
-              >
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <line x1="21" y1="10" x2="7" y2="10" />
-                  <line x1="21" y1="6" x2="3" y2="6" />
-                  <line x1="21" y1="14" x2="3" y2="14" />
-                  <line x1="21" y1="18" x2="7" y2="18" />
-                </svg>
-              </button>
-            </div>
-
             <div className="text-control-row">
               <label htmlFor="font-family">Font:</label>
               <select
@@ -301,6 +270,23 @@ const Toolbar = ({
                 ))}
               </select>
             </div>
+            {/* Preset Ink Colors */}
+            <div className="text-control-row">
+              <label>Preset Ink:</label>
+              <div className="preset-ink-colors">
+                {presetInkColors.map(ink => (
+                  <button
+                    key={ink.hex}
+                    className={`preset-ink-swatch ${currentFormatting.color?.toUpperCase() === ink.hex.toUpperCase() ? 'active' : ''}`}
+                    style={{ backgroundColor: ink.hex }}
+                    onClick={() => onTextFormattingChange({ color: ink.hex })}
+                    title={`${ink.name} (${ink.hex})`}
+                    aria-label={`Select ${ink.name} ink color`}
+                  />
+                ))}
+              </div>
+            </div>
+
             <div className="text-control-row">
               <label>Color:</label>
               <div className="color-swatches-container">
@@ -349,6 +335,81 @@ const Toolbar = ({
               </div>
             </div>
 
+            {/* Text Appearance Section (for scanned documents) */}
+            {isScanned && (
+              <div className="text-appearance-controls">
+                {/* Mode Toggle */}
+                <div className="text-control-row">
+                  <label>Mode:</label>
+                  <div className="mode-toggle">
+                    <button
+                      className={`mode-btn ${currentFormatting.realisticMode ? 'active' : ''}`}
+                      onClick={() => onTextFormattingChange({ realisticMode: true })}
+                      title="Auto-Match Document"
+                    >
+                      Auto
+                    </button>
+                    <button
+                      className={`mode-btn ${!currentFormatting.realisticMode ? 'active' : ''}`}
+                      onClick={() => onTextFormattingChange({ realisticMode: false })}
+                      title="Manual Settings"
+                    >
+                      Manual
+                    </button>
+                  </div>
+                </div>
+
+                {/* Auto Mode: Auto-Match Button */}
+                {currentFormatting.realisticMode && onAutoMatch && (
+                  <button
+                    className="auto-match-button"
+                    onClick={onAutoMatch}
+                    title="Analyze document and apply optimal settings"
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <path d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                      <path d="M9 12l2 2 4-4" />
+                    </svg>
+                    <span>Auto-Match Document</span>
+                  </button>
+                )}
+
+                {/* Manual Mode: Sliders */}
+                {!currentFormatting.realisticMode && (
+                  <>
+                    <div className="text-control-row">
+                      <label htmlFor="text-opacity">Opacity:</label>
+                      <input
+                        id="text-opacity"
+                        type="range"
+                        min="0"
+                        max="100"
+                        value={Math.round((currentFormatting.opacity || 0.9) * 100)}
+                        onChange={(e) => onTextFormattingChange({ opacity: Number(e.target.value) / 100 })}
+                        className="slider"
+                      />
+                      <span className="slider-value">{Math.round((currentFormatting.opacity || 0.9) * 100)}%</span>
+                    </div>
+
+                    <div className="text-control-row">
+                      <label htmlFor="text-blur">Blur:</label>
+                      <input
+                        id="text-blur"
+                        type="range"
+                        min="0"
+                        max="200"
+                        step="1"
+                        value={Math.round((currentFormatting.blurRadius || 0.35) * 100)}
+                        onChange={(e) => onTextFormattingChange({ blurRadius: Number(e.target.value) / 100 })}
+                        className="slider"
+                      />
+                      <span className="slider-value">{(currentFormatting.blurRadius || 0.35).toFixed(2)}px</span>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+
             {/* Delete Text Button */}
             {selectedTextId && onDeleteText && (
               <button
@@ -367,96 +428,6 @@ const Toolbar = ({
             )}
           </div>
         </div>
-
-        {/* Text Appearance Section (for scanned documents only) */}
-        {isScanned && (
-        <div className="toolbar-section">
-          <h3 className="toolbar-section-title">Text Appearance</h3>
-          <div className="text-appearance-controls">
-            {/* Mode Toggle */}
-            <div className="text-control-row">
-              <label>Mode:</label>
-              <div className="mode-toggle">
-                <button
-                  className={`mode-btn ${currentFormatting.realisticMode ? 'active' : ''}`}
-                  onClick={() => onTextFormattingChange({ realisticMode: true })}
-                  title="Auto-Match Document"
-                >
-                  Auto
-                </button>
-                <button
-                  className={`mode-btn ${!currentFormatting.realisticMode ? 'active' : ''}`}
-                  onClick={() => onTextFormattingChange({ realisticMode: false })}
-                  title="Manual Settings"
-                >
-                  Manual
-                </button>
-              </div>
-            </div>
-
-            {/* Auto Mode: Auto-Match Button */}
-            {currentFormatting.realisticMode && isScanned && onAutoMatch && (
-              <button
-                className="auto-match-button"
-                onClick={onAutoMatch}
-                title="Analyze document and apply optimal settings"
-              >
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                  <path d="M9 12l2 2 4-4" />
-                </svg>
-                <span>Auto-Match Document</span>
-              </button>
-            )}
-
-            {/* Manual Mode: Sliders */}
-            {!currentFormatting.realisticMode && (
-              <>
-                <div className="text-control-row">
-                  <label htmlFor="text-opacity">Opacity:</label>
-                  <input
-                    id="text-opacity"
-                    type="range"
-                    min="0"
-                    max="100"
-                    value={Math.round((currentFormatting.opacity || 0.9) * 100)}
-                    onChange={(e) => onTextFormattingChange({ opacity: Number(e.target.value) / 100 })}
-                    className="slider"
-                  />
-                  <span className="slider-value">{Math.round((currentFormatting.opacity || 0.9) * 100)}%</span>
-                </div>
-
-                <div className="text-control-row">
-                  <label htmlFor="text-blur">Blur:</label>
-                  <input
-                    id="text-blur"
-                    type="range"
-                    min="0"
-                    max="200"
-                    step="1"
-                    value={Math.round((currentFormatting.blurRadius || 0.35) * 100)}
-                    onChange={(e) => onTextFormattingChange({ blurRadius: Number(e.target.value) / 100 })}
-                    className="slider"
-                  />
-                  <span className="slider-value">{(currentFormatting.blurRadius || 0.35).toFixed(2)}px</span>
-                </div>
-              </>
-            )}
-
-            {/* Display detected settings (read-only info) */}
-            {currentFormatting.realisticMode && (
-              <div className="detected-settings">
-                <small className="settings-label">Detected Settings:</small>
-                <div className="settings-info">
-                  <span>Color: {currentFormatting.color || '#333333'}</span>
-                  <span>Opacity: {Math.round((currentFormatting.opacity || 0.9) * 100)}%</span>
-                  <span>Blur: {(currentFormatting.blurRadius || 0.35).toFixed(2)}px</span>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-        )}
         </>
       )}
 

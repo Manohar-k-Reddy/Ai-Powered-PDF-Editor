@@ -1,20 +1,29 @@
 import { useState, useRef, useCallback, useEffect, lazy, Suspense } from 'react';
+import SEO from './components/SEO';
 import PageThumbnails from './components/PageThumbnails';
+import ThumbnailStrip from './components/ThumbnailStrip';
+import ZoomBar from './components/ZoomBar';
+import BottomToolbar from './components/BottomToolbar';
 import Toast from './components/Toast';
 import LoadingSpinner from './components/LoadingSpinner';
 import BrowserCompatibilityWarning from './components/BrowserCompatibilityWarning';
 import SwipeHint from './components/SwipeHint';
 import PageIndicator from './components/PageIndicator';
-import FeedbackButton from './components/FeedbackButton';
+
 import { Document as DocumentType, Page, ExportRequest, ExportPageData } from './types';
 import { PageState } from './types/editor';
+import { ToolType } from './types/editor';
 import { PERFORMANCE_CONSTRAINTS } from './utils/constants';
 import { useSwipeGesture } from './hooks/useSwipeGesture';
 import { wakeupService } from './services/wakeupService';
 import { keepAliveService } from './services/keepAliveService';
+import { pageCacheService } from './services/pageCacheService';
 import api from './utils/api';
-import { getAbsoluteApiUrl } from './utils/urlHelper';
+import { getAbsoluteApiUrl, logEnvironmentInfo } from './utils/urlHelper';
 import './App.css';
+
+// Log environment info on app load (only in non-production)
+logEnvironmentInfo();
 
 // Lazy load heavy components for better initial load performance
 const CanvasEditor = lazy(() => import(/* webpackChunkName: "canvas-editor", webpackPrefetch: true */ './components/CanvasEditor'));
@@ -29,6 +38,54 @@ function App() {
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [showToast, setShowToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [showExportModal, setShowExportModal] = useState<boolean>(false);
+  
+  // Mobile layout state - Requirement 3.9 (includes tablets up to 1366px for iPad Pro)
+  const [isMobile, setIsMobile] = useState<boolean>(window.innerWidth < 1367);
+  
+  // Mobile tool and zoom state - shared with CanvasEditor
+  const [currentTool, setCurrentTool] = useState<ToolType>('hand');
+  const [zoom, setZoom] = useState<number>(1);
+  const [canUndo, setCanUndo] = useState<boolean>(false);
+  const [canRedo, setCanRedo] = useState<boolean>(false);
+  
+  // Mobile erase tool state
+  const [brushSize, setBrushSize] = useState<number>(20);
+  const [hasStrokes, setHasStrokes] = useState<boolean>(false);
+  const [isApplyingErase, setIsApplyingErase] = useState<boolean>(false);
+  
+  // Refs to communicate with CanvasEditor
+  const zoomHandlersRef = useRef<{
+    onZoomIn: () => void;
+    onZoomOut: () => void;
+    onFitScreen: () => void;
+  } | null>(null);
+  
+  const historyHandlersRef = useRef<{
+    onUndo: () => void;
+    onRedo: () => void;
+  } | null>(null);
+  
+  const eraseHandlersRef = useRef<{
+    onApplyErase: () => void;
+  } | null>(null);
+  
+  const textHandlersRef = useRef<{
+    getTextFormatting: () => any;
+    setTextFormatting: (formatting: any) => void;
+    getSelectedTextId: () => string | null;
+    deleteSelectedText: () => void;
+    autoMatch: () => void;
+  } | null>(null);
+  
+  // Mobile text tool state (synced from CanvasEditor)
+  const [textFormatting, setTextFormatting] = useState<any>({
+    fontFamily: "'Caveat', cursive",
+    fontSize: 72,
+    color: '#2A2A2A',
+    fontWeight: 'normal',
+    fontStyle: 'normal',
+  });
+  const [selectedTextId, setSelectedTextId] = useState<string | null>(null);
   
   // Page state management for persistence across page switches
   const [pageStates, setPageStates] = useState<Map<number, PageState>>(new Map());
@@ -48,6 +105,11 @@ function App() {
   }, [pageStates]);
 
   const handleUploadComplete = (sessionId: string, documentId: string, pages: any[]) => {
+    // Clear cache for previous document (Requirement 1.5)
+    if (document) {
+      pageCacheService.clearDocument(document.id);
+    }
+    
     // Convert PageInfo to Page objects (handle both snake_case and camelCase)
     const documentPages: Page[] = pages.map((pageInfo) => ({
       pageNumber: pageInfo.page_number || pageInfo.pageNumber,
@@ -75,7 +137,7 @@ function App() {
     
     // Load the first page
     setCurrentPageNumber(1);
-    loadPage(1, documentPages[0].imageUrl);
+    loadPage(newDocument.id, 1, documentPages[0].imageUrl);
     
     // Start keep-alive service to prevent backend scale-down during editing
     keepAliveService.start();
@@ -92,18 +154,41 @@ function App() {
     }, PERFORMANCE_CONSTRAINTS.CONFIRMATION_DISPLAY_TIME);
   };
 
-  const loadPage = async (_pageNumber: number, imageUrl: string) => {
+  const loadPage = async (documentId: string, pageNumber: number, imageUrl: string) => {
     setIsLoadingPage(true);
     
     const startTime = Date.now();
     
     try {
-      // Preload the full-resolution image
+      // Check cache first (Requirement 1.2: Load from cache within 100ms)
+      const cachedImage = pageCacheService.get(documentId, pageNumber);
+      
+      if (cachedImage) {
+        // Cache hit - load immediately
+        const loadTime = Date.now() - startTime;
+        
+        // Ensure we meet the 1 second requirement (2.3)
+        if (loadTime < PERFORMANCE_CONSTRAINTS.PAGE_LOAD_TIME) {
+          setTimeout(() => {
+            setCurrentPageImage(imageUrl);
+            setIsLoadingPage(false);
+          }, PERFORMANCE_CONSTRAINTS.PAGE_LOAD_TIME - loadTime);
+        } else {
+          setCurrentPageImage(imageUrl);
+          setIsLoadingPage(false);
+        }
+        return;
+      }
+      
+      // Cache miss - load from server and store in cache
       const img = new Image();
       img.src = getAbsoluteApiUrl(imageUrl);
       
       await new Promise<void>((resolve, reject) => {
         img.onload = () => {
+          // Store in cache (Requirement 1.1)
+          pageCacheService.set(documentId, pageNumber, img, false);
+          
           const loadTime = Date.now() - startTime;
           
           // Ensure we meet the 1 second requirement (2.3)
@@ -142,7 +227,7 @@ function App() {
     if (!page) return;
     
     setCurrentPageNumber(pageNumber);
-    loadPage(pageNumber, page.imageUrl);
+    loadPage(document.id, pageNumber, page.imageUrl);
   };
 
   const handleUploadError = (error: string) => {
@@ -164,6 +249,81 @@ function App() {
   // Store reference to the current page's flattening function
   const currentPageFlattenRef = useRef<(() => Promise<string>) | null>(null);
   const editorContentRef = useRef<HTMLDivElement>(null);
+
+  // Mobile zoom handlers - Requirements 3.4, 3.5
+  const handleZoomIn = useCallback(() => {
+    if (zoomHandlersRef.current) {
+      zoomHandlersRef.current.onZoomIn();
+    }
+  }, []);
+
+  const handleZoomOut = useCallback(() => {
+    if (zoomHandlersRef.current) {
+      zoomHandlersRef.current.onZoomOut();
+    }
+  }, []);
+
+  const handleFitScreen = useCallback(() => {
+    if (zoomHandlersRef.current) {
+      zoomHandlersRef.current.onFitScreen();
+    }
+  }, []);
+
+  // Mobile history handlers - Requirements 3.5
+  const handleUndo = useCallback(() => {
+    if (historyHandlersRef.current) {
+      historyHandlersRef.current.onUndo();
+    }
+  }, []);
+
+  const handleRedo = useCallback(() => {
+    if (historyHandlersRef.current) {
+      historyHandlersRef.current.onRedo();
+    }
+  }, []);
+
+  // Mobile tool change handler - Requirements 3.6, 3.7
+  const handleToolChange = useCallback((tool: ToolType) => {
+    setCurrentTool(tool);
+  }, []);
+
+  // Mobile erase handlers
+  const handleApplyErase = useCallback(() => {
+    if (eraseHandlersRef.current) {
+      eraseHandlersRef.current.onApplyErase();
+    }
+  }, []);
+
+  const handleEraseStateChange = useCallback((strokesExist: boolean, applying: boolean) => {
+    setHasStrokes(strokesExist);
+    setIsApplyingErase(applying);
+  }, []);
+
+  // Mobile text formatting handlers
+  const handleTextFormattingChange = useCallback((formatting: any) => {
+    if (textHandlersRef.current) {
+      textHandlersRef.current.setTextFormatting(formatting);
+    }
+    setTextFormatting((prev: any) => ({ ...prev, ...formatting }));
+  }, []);
+
+  const handleDeleteText = useCallback(() => {
+    if (textHandlersRef.current) {
+      textHandlersRef.current.deleteSelectedText();
+    }
+  }, []);
+
+  const handleAutoMatch = useCallback(() => {
+    if (textHandlersRef.current) {
+      textHandlersRef.current.autoMatch();
+    }
+  }, []);
+
+  // Callback to sync text state from CanvasEditor
+  const handleTextStateChange = useCallback((formatting: any, selectedId: string | null) => {
+    setTextFormatting(formatting);
+    setSelectedTextId(selectedId);
+  }, []);
 
   const handleGetFlattenedImage = (getFlattenFn: () => Promise<string>) => {
     currentPageFlattenRef.current = getFlattenFn;
@@ -201,6 +361,17 @@ function App() {
       keepAliveService.stop();
     };
   }, []); // Run cleanup on unmount
+
+  // Track window resize for responsive layout - Requirement 3.9, 3.10
+  // Using 1024px breakpoint to include tablets in mobile layout
+  useEffect(() => {
+    const handleResize = () => {
+      setIsMobile(window.innerWidth < 1367);
+    };
+
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
 
   // Keyboard navigation for accessibility
   useEffect(() => {
@@ -404,12 +575,21 @@ function App() {
 
   return (
     <div className="App">
+      <SEO />
       <BrowserCompatibilityWarning />
       
+      {/* Desktop header - hidden on mobile */}
       <header className="App-header" role="banner">
         <h1>ScanScribe</h1>
         <p>AI-Powered Document Editor</p>
       </header>
+      
+      {/* Mobile branding - shown only in editor mode on mobile/tablet */}
+      {isMobile && document && (
+        <div className="mobile-branding">
+          <span className="mobile-brand-name">ScanScribe</span>
+        </div>
+      )}
 
       <main className="App-main" role="main" aria-label="Document editor workspace">
         {!document ? (
@@ -421,13 +601,52 @@ function App() {
           </Suspense>
         ) : (
           <div className="editor-container" role="application" aria-label="PDF document editor">
-            <PageThumbnails
-              pages={document.pages}
-              currentPageNumber={currentPageNumber}
-              onPageSelect={handlePageSelect}
-            />
+            {/* Mobile: ThumbnailStrip at top - Requirement 3.9 */}
+            {isMobile && (
+              <ThumbnailStrip
+                pages={document.pages}
+                currentPageNumber={currentPageNumber}
+                totalPages={document.pageCount}
+                onPageSelect={handlePageSelect}
+              />
+            )}
+            
+            {/* Desktop: Sidebar thumbnails - Requirement 3.10 */}
+            {!isMobile && (
+              <PageThumbnails
+                pages={document.pages}
+                currentPageNumber={currentPageNumber}
+                onPageSelect={handlePageSelect}
+              />
+            )}
             
             <div className="editor-content" role="region" aria-label="Canvas editing area" ref={editorContentRef}>
+              {/* Mobile: ZoomBar at top - Requirement 3.4, 3.5 */}
+              {isMobile && document && (
+                <ZoomBar
+                  zoom={zoom}
+                  onZoomIn={handleZoomIn}
+                  onZoomOut={handleZoomOut}
+                  onFitScreen={handleFitScreen}
+                  canUndo={canUndo}
+                  canRedo={canRedo}
+                  onUndo={handleUndo}
+                  onRedo={handleRedo}
+                  currentTool={currentTool}
+                  brushSize={brushSize}
+                  onBrushSizeChange={setBrushSize}
+                  onApplyErase={handleApplyErase}
+                  isApplyingErase={isApplyingErase}
+                  hasStrokes={hasStrokes}
+                  textFormatting={textFormatting}
+                  onTextFormattingChange={handleTextFormattingChange}
+                  selectedTextId={selectedTextId}
+                  onDeleteText={handleDeleteText}
+                  onAutoMatch={handleAutoMatch}
+                  isScanned={document?.pages[currentPageNumber - 1]?.isScanned || false}
+                />
+              )}
+              
               <div className="editor-canvas-area">
                 {isLoadingPage ? (
                   <div className="page-loading">
@@ -440,6 +659,7 @@ function App() {
                       key={`page-${currentPageNumber}`}
                       page={document.pages[currentPageNumber - 1]}
                       sessionId={document.sessionId}
+                      documentId={document.id}
                       onPageModified={(modifiedPage) => {
                         // Update the page in the document
                         const updatedPages = document.pages.map(p => 
@@ -454,8 +674,29 @@ function App() {
                       isExporting={isExporting}
                       hasDocument={!!document}
                       onGetFlattenedImage={handleGetFlattenedImage}
+                      onInpaintComplete={(pageNumber, compositeImage) => {
+                        // Update cache with composite image after inpainting (Requirement 1.4)
+                        pageCacheService.set(document.id, pageNumber, compositeImage, true);
+                      }}
                       savePageState={savePageState}
                       loadPageState={loadPageState}
+                      isMobile={isMobile}
+                      currentTool={currentTool}
+                      onToolChange={setCurrentTool}
+                      zoom={zoom}
+                      onZoomChange={setZoom}
+                      onHistoryChange={(undo, redo) => {
+                        setCanUndo(undo);
+                        setCanRedo(redo);
+                      }}
+                      zoomHandlersRef={zoomHandlersRef}
+                      historyHandlersRef={historyHandlersRef}
+                      brushSize={brushSize}
+                      onBrushSizeChange={setBrushSize}
+                      onEraseStateChange={handleEraseStateChange}
+                      eraseHandlersRef={eraseHandlersRef}
+                      textHandlersRef={textHandlersRef}
+                      onTextStateChange={handleTextStateChange}
                     />
                   </Suspense>
                 ) : (
@@ -464,6 +705,17 @@ function App() {
                   </div>
                 )}
               </div>
+              
+              {/* Mobile: BottomToolbar at bottom - Requirement 3.6, 3.7, 3.8 */}
+              {isMobile && document && (
+                <BottomToolbar
+                  currentTool={currentTool}
+                  onToolChange={handleToolChange}
+                  onExport={handleExportClick}
+                  isExporting={isExporting}
+                  hasDocument={!!document}
+                />
+              )}
             </div>
 
             {/* Page indicator for mobile */}
@@ -512,11 +764,6 @@ function App() {
           isExporting={isExporting}
         />
       </Suspense>
-
-      <FeedbackButton
-        feedbackEmail={import.meta.env.VITE_FEEDBACK_EMAIL || 'feedback@scanscribe.app'}
-        feedbackFormUrl={import.meta.env.VITE_FEEDBACK_FORM_URL}
-      />
     </div>
   );
 }

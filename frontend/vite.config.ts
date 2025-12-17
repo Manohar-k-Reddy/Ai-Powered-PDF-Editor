@@ -1,13 +1,33 @@
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 import { visualizer } from 'rollup-plugin-visualizer'
 import viteCompression from 'vite-plugin-compression'
+import Sitemap from 'vite-plugin-sitemap'
 
 // https://vitejs.dev/config/
-export default defineConfig({
+export default defineConfig(({ mode }) => {
+  // Load env file based on `mode` in the current working directory.
+  const env = loadEnv(mode, process.cwd(), '')
+  
+  return {
+  test: {
+    globals: true,
+    environment: 'jsdom',
+    setupFiles: './src/test/setup.ts',
+  },
   plugins: [
     react(),
+    
+    // Sitemap generation for SEO
+    Sitemap({
+      hostname: 'https://scanscribe.vercel.app',
+      dynamicRoutes: ['/', '/editor'],
+      generateRobotsTxt: true,
+      robots: [
+        { userAgent: '*', allow: '/' }
+      ],
+    }),
     
     // PWA plugin with service worker and manifest
     VitePWA({
@@ -79,14 +99,15 @@ export default defineConfig({
   
   server: {
     port: 5173,
+    host: true, // Allow external access
+    allowedHosts: ['localhost', '127.0.0.1', '.ngrok-free.app', '.ngrok.io'],
     proxy: {
       '/api': {
-        // Proxy to Azure backend in development for testing
-        // Note: Vite loads .env files automatically, but we need to use import.meta.env in runtime
-        // For the proxy config, we can use process.env or hardcode the URL
-        target: 'https://scanscribe-container.gentlehill-d5a78030.southindia.azurecontainerapps.io',
+        // Proxy to backend - works for both development (local) and staging (Azure)
+        // In staging mode, this bypasses CORS by proxying through Vite dev server
+        target: env.VITE_API_URL || 'http://localhost:8000',
         changeOrigin: true,
-        secure: false,
+        secure: true, // Allow HTTPS targets (Azure)
         rewrite: (path) => path, // Keep /api prefix
         timeout: 120000, // 120 seconds for large file uploads
         proxyTimeout: 120000,
@@ -95,12 +116,18 @@ export default defineConfig({
             console.log('[Proxy Error]', err);
           });
           proxy.on('proxyReq', (proxyReq, req, _res) => {
-            console.log('[Proxy Request]', req.method, req.url, '→', proxyReq.path);
+            console.log('[Proxy Request]', req.method, req.url, '→', env.VITE_API_URL || 'localhost:8000', proxyReq.path);
           });
           proxy.on('proxyRes', (proxyRes, req, _res) => {
             console.log('[Proxy Response]', req.url, '←', proxyRes.statusCode);
           });
         },
+      },
+      '/health': {
+        // Proxy health endpoint for keep-alive service
+        target: env.VITE_API_URL || 'http://localhost:8000',
+        changeOrigin: true,
+        secure: true,
       },
     },
   },
@@ -134,4 +161,4 @@ export default defineConfig({
       }
     }
   }
-})
+}})

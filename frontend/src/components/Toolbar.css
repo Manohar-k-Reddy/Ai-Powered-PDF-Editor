@@ -9,7 +9,7 @@
 
 /* Note: Mobile and tablet styles are defined in App.css */
 /* Desktop styles only */
-@media (min-width: 1024px) {
+@media (min-width: 1367px) {
   .toolbar {
     gap: 0;
     padding: 1.5rem;
@@ -810,7 +810,7 @@
 }
 
 /* Tablet Responsive Styles */
-@media (min-width: 768px) and (max-width: 1023px) {
+@media (min-width: 768px) and (max-width: 1366px) {
   .toolbar {
     width: 280px;
     padding: 1.25rem;
@@ -1080,4 +1080,56 @@
   font-size: 13px;
   color: var(--text-primary);
   font-family: 'Courier New', monospace;
+}
+
+/* Preset Ink Colors */
+.preset-ink-colors {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.preset-ink-swatch {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 3px solid transparent;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  padding: 0;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.15);
+  outline: none;
+}
+
+.preset-ink-swatch:hover {
+  transform: scale(1.15);
+  box-shadow: 0 3px 6px rgba(0, 0, 0, 0.2);
+}
+
+.preset-ink-swatch.active {
+  border-color: var(--brand-primary);
+  box-shadow: 0 0 0 3px rgba(140, 106, 82, 0.3), 0 2px 4px rgba(0, 0, 0, 0.15);
+  transform: scale(1.1);
+}
+
+.preset-ink-swatch:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 2px;
+}
+
+/* Mobile styles for preset ink colors */
+@media (max-width: 767px) {
+  .preset-ink-colors {
+    gap: 0.75rem;
+  }
+
+  .preset-ink-swatch {
+    width: 48px;
+    height: 48px;
+    border-width: 4px;
+  }
+
+  .preset-ink-swatch.active {
+    box-shadow: 0 0 0 4px rgba(140, 106, 82, 0.3), 0 3px 6px rgba(0, 0, 0, 0.2);
+  }
 }

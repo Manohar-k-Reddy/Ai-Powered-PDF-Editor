@@ -1,5 +1,5 @@
 import { useState, useCallback } from 'react';
-import { HistoryEntry, HistoryActionType } from '../types/editor';
+import { HistoryEntry, HistoryActionType, InpaintedPatch } from '../types/editor';
 import { Stroke, TextElement } from '../types/document';
 
 const MAX_HISTORY_SIZE = 20;
@@ -7,6 +7,7 @@ const MAX_HISTORY_SIZE = 20;
 export interface EditorSnapshot {
   strokes: Stroke[];
   textElements: TextElement[];
+  patches?: InpaintedPatch[]; // Optional: inpainted patches for cumulative inpainting
 }
 
 export interface UseHistoryReturn {
@@ -69,6 +70,7 @@ export const useHistory = (): UseHistoryReturn => {
     const clonedSnapshot: EditorSnapshot = {
       strokes: JSON.parse(JSON.stringify(data.snapshot.strokes)),
       textElements: JSON.parse(JSON.stringify(data.snapshot.textElements)),
+      patches: data.snapshot.patches ? JSON.parse(JSON.stringify(data.snapshot.patches)) : undefined,
     };
     
     setHistory((prevHistory) => {

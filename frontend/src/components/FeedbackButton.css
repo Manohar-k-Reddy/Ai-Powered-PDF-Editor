@@ -111,7 +111,7 @@
   }
 }
 
-@media (min-width: 768px) and (max-width: 1023px) {
+@media (min-width: 768px) and (max-width: 1366px) {
   .feedback-button {
     width: 52px;
     height: 52px;
